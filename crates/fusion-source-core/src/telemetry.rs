@@ -47,7 +47,7 @@ impl TelemetryContext {
                 .inputs
                 .values()
                 .filter_map(|input| match input {
-                    LayerInput::LocalDirectory { root } => Some(root.clone()),
+                    LayerInput::LocalDirectory { root, .. } => Some(root.clone()),
                     LayerInput::Cas { .. } => None,
                 })
                 .collect(),

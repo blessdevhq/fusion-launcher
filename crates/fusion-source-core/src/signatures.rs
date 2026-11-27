@@ -173,6 +173,17 @@ pub fn signing_payload(document: &Value) -> Result<Vec<u8>, FusionError> {
     Ok(payload)
 }
 
+pub(crate) fn is_offline_local_promotion(
+    pinned_url: &str,
+    new_url: &str,
+    pinned_key: Option<&str>,
+) -> bool {
+    pinned_key.is_some()
+        && pinned_url.starts_with("https://offline.fusion.invalid/")
+        && new_url.starts_with("https://")
+        && !new_url.starts_with("https://offline.fusion.invalid/")
+}
+
 pub fn verify_wire_index(
     document: &Value,
     pinned: Option<&PinnedSourceIdentity>,
@@ -180,9 +191,12 @@ pub fn verify_wire_index(
 ) -> Result<bool, FusionError> {
     let declared_key = public_key(document)?;
     if let Some(pin) = pinned {
+        let url_mismatch = index_url.is_some_and(|url| {
+            url != pin.url && !is_offline_local_promotion(&pin.url, url, pin.public_key.as_deref())
+        });
         if source_id(document)? != pin.source_id
             || declared_key != pin.public_key.as_deref()
-            || index_url.is_some_and(|url| url != pin.url)
+            || url_mismatch
         {
             return Err(invalid(
                 "The source identity does not match its pinned public key and URL.",
@@ -607,5 +621,57 @@ mod tests {
             assert!(!descriptor.contains(";;;WD)"), "{descriptor}");
             assert!(!descriptor.contains(";;;BU)"), "{descriptor}");
         }
+    }
+
+    #[test]
+    fn offline_local_promotion_allows_same_key_https_and_rejects_public_or_key_changes() {
+        let document = signed();
+        let pub_key = public_key(&document).unwrap().map(str::to_owned);
+        let offline_pin = PinnedSourceIdentity {
+            source_id: "signed".into(),
+            url: "https://offline.fusion.invalid/signed/source-index.json".into(),
+            public_key: pub_key.clone(),
+        };
+        // Same ID & matching Ed25519 key promotes cleanly from offline.fusion.invalid -> GitHub Pages.
+        assert!(verify_wire_index(
+            &document,
+            Some(&offline_pin),
+            Some("https://owner.github.io/signed/source-index.json"),
+        )
+        .unwrap());
+
+        // Public -> public URL move is still blocked.
+        let public_pin = PinnedSourceIdentity {
+            source_id: "signed".into(),
+            url: "https://original.example/source-index.json".into(),
+            public_key: pub_key,
+        };
+        assert_eq!(
+            verify_wire_index(
+                &document,
+                Some(&public_pin),
+                Some("https://other.example/source-index.json"),
+            )
+            .unwrap_err()
+            .code,
+            ErrorCode::InvalidSourceSignature
+        );
+
+        // Unsigned offline sources cannot promote via URL change.
+        let unsigned_pin = PinnedSourceIdentity {
+            source_id: "a".into(),
+            url: "https://offline.fusion.invalid/a/source-index.json".into(),
+            public_key: None,
+        };
+        assert_eq!(
+            verify_wire_index(
+                &json!({"source_info":{"id":"a"},"packages":[]}),
+                Some(&unsigned_pin),
+                Some("https://owner.github.io/a/source-index.json"),
+            )
+            .unwrap_err()
+            .code,
+            ErrorCode::InvalidSourceSignature
+        );
     }
 }

@@ -31,6 +31,13 @@ use super::schema::{
 };
 use super::transforms::{PatchReceipt, PatchToolRegistry};
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OverlayFileEntry {
+    pub relative_path: String,
+    pub layer_id: String,
+    pub writable: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkspaceSnapshot {
@@ -108,6 +115,14 @@ pub struct AssembledWorkspace {
 }
 
 impl AssembledWorkspace {
+    /// Releases read-only file/directory locks held on external storefront directories
+    /// while keeping `_operation_lock` on the Fusion workspace. Required before launching
+    /// an external storefront wrapper (such as Steam / Rockstar Games Launcher).
+    pub(crate) fn release_external_locks(&mut self) {
+        self._local_files.clear();
+        self._local_roots.clear();
+    }
+
     /// Call only once every process and descendant has stopped writing saves.
     pub fn reconcile_saves(&self) -> Result<(), FusionError> {
         PersistenceManager::open(&self.library_root, &self.snapshot.game)?
@@ -259,6 +274,89 @@ impl WorkspaceSnapshot {
             return Ok((source, projection_lock));
         }
         Ok((path, projection_lock))
+    }
+
+    pub(crate) fn steam_locator_binding(&self) -> Option<(String, String, PathBuf)> {
+        for layer_id in &self.plan.selected_layers {
+            let Some(layer) = self.manifest.layers.get(layer_id) else {
+                continue;
+            };
+            let LayerSource::LocalLocator { locator } = &layer.source else {
+                continue;
+            };
+            let Some(app_id) = locator
+                .app_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+            else {
+                continue;
+            };
+            if let Some(LayerInput::LocalDirectory { root, .. }) = self.inputs.get(layer_id) {
+                return Some((layer_id.clone(), app_id.to_owned(), root.clone()));
+            }
+        }
+        None
+    }
+
+    pub(crate) fn overlay_files(
+        &self,
+        base_layer_id: &str,
+    ) -> Result<Vec<OverlayFileEntry>, FusionError> {
+        let inventory = read_inventory(self)?;
+        let mut compiled_patterns: BTreeMap<String, Vec<glob::Pattern>> = BTreeMap::new();
+        for (layer_id, layer) in &self.manifest.layers {
+            compiled_patterns.insert(
+                layer_id.clone(),
+                compile_writable_patterns(&layer.writable_copy_paths)?,
+            );
+        }
+        let mut entries: Vec<OverlayFileEntry> =
+            inventory
+                .values()
+                .filter(|file| file.layer_id != base_layer_id && !file.symlink)
+                .map(|file| {
+                    let writable =
+                        self.manifest
+                            .layers
+                            .get(&file.layer_id)
+                            .is_some_and(|layer| {
+                                let mount = layer.mount_path.trim().replace('\\', "/");
+                                let mount_clean = mount.trim_matches('/');
+                                let layer_relative = if mount_clean.is_empty() {
+                                    file.workspace_path.as_str()
+                                } else {
+                                    let ws = file.workspace_path.as_str();
+                                    let prefix_len = mount_clean.len();
+                                    if ws.len() > prefix_len
+                                        && ws
+                                            .get(..prefix_len)
+                                            .is_some_and(|p| p.eq_ignore_ascii_case(mount_clean))
+                                        && ws.as_bytes()[prefix_len] == b'/'
+                                    {
+                                        &ws[prefix_len + 1..]
+                                    } else {
+                                        ws
+                                    }
+                                };
+                                let patterns = compiled_patterns
+                                    .get(&file.layer_id)
+                                    .map(Vec::as_slice)
+                                    .unwrap_or(&[]);
+                                matches_writable(layer_relative, patterns)
+                                    || self.manifest.config_templates.iter().any(|tpl| {
+                                        tpl.path.eq_ignore_ascii_case(&file.workspace_path)
+                                    })
+                            });
+                    OverlayFileEntry {
+                        relative_path: file.workspace_path.clone(),
+                        layer_id: file.layer_id.clone(),
+                        writable,
+                    }
+                })
+                .collect();
+        entries.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+        Ok(entries)
     }
 }
 
@@ -479,24 +577,39 @@ impl WorkspaceAssembler {
             let (source_root, source_files, local) = match input {
                 LayerInput::Cas { digest, .. } => {
                     let object = self.cas.get(digest)?;
-                    (
-                        object.root,
-                        object
-                            .files
-                            .into_iter()
-                            .map(|file| file.path)
-                            .collect::<Vec<_>>(),
-                        false,
-                    )
+                    let scoped = object
+                        .files
+                        .into_iter()
+                        .filter_map(|file| {
+                            super::evolution::strip_archive_subpath(
+                                &file.path,
+                                layer.archive_subpath.as_deref(),
+                            )
+                            .map(|stripped| (file.path.clone(), stripped.to_owned()))
+                        })
+                        .collect::<Vec<_>>();
+                    if layer
+                        .archive_subpath
+                        .as_deref()
+                        .map(str::trim)
+                        .is_some_and(|s| !s.is_empty())
+                        && scoped.is_empty()
+                    {
+                        return Err(FusionError::new(
+                            ErrorCode::InvalidManifest,
+                            "Archive subpath matched no files.",
+                        ));
+                    }
+                    (object.root, scoped, false)
                 }
-                LayerInput::LocalDirectory { root } => {
+                LayerInput::LocalDirectory { root, key_digests } => {
                     let _source = fs_safety::guard(root)?;
-                    verify_locator_keys(layer, root)?;
+                    verify_locator_keys(layer, root, key_digests)?;
                     (
                         root.clone(),
                         fs_safety::list_local_plain_files(root)?
                             .into_iter()
-                            .map(|(path, _)| path)
+                            .map(|(path, _)| (path.clone(), path))
                             .collect(),
                         true,
                     )
@@ -506,14 +619,14 @@ impl WorkspaceAssembler {
             let same_volume = fs_safety::same_volume(&source_root, &root)?;
             let writable_patterns = compile_writable_patterns(&layer.writable_copy_paths)?;
             let mut guarded_source_dirs: BTreeSet<PathBuf> = BTreeSet::new();
-            for relative in source_files {
+            for (raw_source_relative, relative) in source_files {
                 if let Some(cancel) = &options.cancellation {
                     cancel.check()?;
                 }
                 let relative_path = if local {
-                    fs_safety::validate_local_relative_path(&relative)?
+                    fs_safety::validate_local_relative_path(&raw_source_relative)?
                 } else {
-                    fs_safety::validate_relative_path(&relative)?
+                    fs_safety::validate_relative_path(&raw_source_relative)?
                 };
                 let source = source_root.join(&relative_path);
                 if let Some(source_parent) = source.parent() {
@@ -1202,7 +1315,7 @@ impl WorkspaceAssembler {
             .iter()
             .filter_map(|id| inputs.get(id))
             .find_map(|input| match input {
-                LayerInput::LocalDirectory { root } => Some(root),
+                LayerInput::LocalDirectory { root, .. } => Some(root),
                 _ => None,
             });
         if let Some(root) = local {
@@ -1256,12 +1369,14 @@ impl WorkspaceAssembler {
         let mut locked_keys: BTreeSet<(String, String)> = BTreeSet::new();
         let mut has_local = false;
         for (id, input) in &snapshot.inputs {
-            if let LayerInput::LocalDirectory { root } = input {
+            if let LayerInput::LocalDirectory { root, key_digests } = input {
                 has_local = true;
                 roots.push(fs_safety::guard(root)?);
                 if let LayerSource::LocalLocator { locator } = &snapshot.manifest.layers[id].source
                 {
                     for key in &locator.key_files {
+                        let expected_digest =
+                            effective_locator_digest(key, key_digests, locator.match_by_path_only);
                         let path = root.join(fs_safety::validate_relative_path(&key.path)?);
                         let mut handle = fs_safety::open_read(&path).map_err(|_| {
                             FusionError::new(
@@ -1274,7 +1389,7 @@ impl WorkspaceAssembler {
                             &mut handle,
                             &DigestSpec {
                                 algorithm: DigestAlgorithm::Blake3,
-                                value: key.blake3.clone(),
+                                value: expected_digest.to_owned(),
                             },
                         )
                         .map_err(|_| {
@@ -1302,7 +1417,7 @@ impl WorkspaceAssembler {
                 if locked_keys.contains(&(entry.layer_id.clone(), relative.to_lowercase())) {
                     continue;
                 }
-                let Some(LayerInput::LocalDirectory { root }) =
+                let Some(LayerInput::LocalDirectory { root, .. }) =
                     snapshot.inputs.get(&entry.layer_id)
                 else {
                     return Err(FusionError::new(
@@ -1481,7 +1596,7 @@ fn recorded_local_source_parts(
     relative: &str,
     inputs: &BTreeMap<String, LayerInput>,
 ) -> Result<PathBuf, FusionError> {
-    let Some(LayerInput::LocalDirectory { root }) = inputs.get(layer_id) else {
+    let Some(LayerInput::LocalDirectory { root, .. }) = inputs.get(layer_id) else {
         return Err(FusionError::new(
             ErrorCode::IntegrityViolation,
             "Local link has no owned base binding.",
@@ -1592,7 +1707,7 @@ fn validate_plan_contract(
         .iter()
         .filter_map(|id| inputs.get(id))
         .find_map(|input| match input {
-            LayerInput::LocalDirectory { root } => Some(root),
+            LayerInput::LocalDirectory { root, .. } => Some(root),
             _ => None,
         });
     let mut skip_placement_check = false;
@@ -1906,9 +2021,25 @@ fn short_game_key(game: &QualifiedGameId) -> String {
     hex.as_str()[..12].to_owned()
 }
 
+pub(crate) fn effective_locator_digest<'a>(
+    file: &'a super::schema::CriticalFileSpec,
+    key_digests: &'a BTreeMap<String, String>,
+    match_by_path_only: bool,
+) -> &'a str {
+    if match_by_path_only {
+        key_digests
+            .get(&file.path.to_lowercase())
+            .map(String::as_str)
+            .unwrap_or(&file.blake3)
+    } else {
+        &file.blake3
+    }
+}
+
 fn verify_locator_keys(
     layer: &super::canonical::CanonicalLayer,
     root: &Path,
+    key_digests: &BTreeMap<String, String>,
 ) -> Result<(), FusionError> {
     if let LayerSource::LocalLocator { locator } = &layer.source {
         for file in &locator.key_files {
@@ -1920,7 +2051,8 @@ fn verify_locator_keys(
                 )
                 .with_detail("path", &file.path)
             })?;
-            if actual != file.blake3 {
+            let expected = effective_locator_digest(file, key_digests, locator.match_by_path_only);
+            if !actual.eq_ignore_ascii_case(expected) {
                 return Err(FusionError::new(
                     ErrorCode::LocalBaseModified,
                     "The located game does not match its key-file hashes.",

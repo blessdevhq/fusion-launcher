@@ -23,7 +23,11 @@ pub enum LayerInput {
     },
     /// This is a resolved location supplied by a trusted local adapter, not a
     /// path copied from a downloaded manifest or a persisted absolute CAS path.
-    LocalDirectory { root: PathBuf },
+    LocalDirectory {
+        root: PathBuf,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        key_digests: BTreeMap<String, String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

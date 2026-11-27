@@ -139,6 +139,9 @@ pub struct LayerSpec {
     pub size_bytes: Option<u64>,
     #[serde(default)]
     pub mount_path: String,
+    /// Optional subdirectory inside an unpacked archive whose contents are mounted at `mount_path`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_subpath: Option<String>,
     #[serde(default)]
     pub optional: bool,
     #[serde(default)]
@@ -263,6 +266,15 @@ pub struct LocalLocatorSpec {
     pub path_hints: Vec<String>,
     #[serde(default)]
     pub key_files: Vec<CriticalFileSpec>,
+    /// When true, matches user-owned installations by relative key-file presence
+    /// across stores (Steam/GOG/Epic/manual) and pins the user's actual binary
+    /// BLAKE3 at install time instead of requiring the author's exact executable digest.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub match_by_path_only: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

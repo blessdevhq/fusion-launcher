@@ -392,9 +392,20 @@ fn run_group(
     }
     let environment = lease.isolated_environment()?;
     let telemetry_directory = lease.telemetry_directory()?;
+    let steam_app_id = snapshot
+        .steam_locator_binding()
+        .map(|(_, app_id, _)| app_id);
     let commands: Vec<_> = specs
         .iter()
-        .map(|spec| prepare_command(spec, &snapshot.workspace_root, &environment))
+        .map(|spec| {
+            prepare_command_with_steam(
+                spec,
+                &snapshot.workspace_root,
+                &environment,
+                snapshot.manifest.runtime.is_none(),
+                steam_app_id.as_deref(),
+            )
+        })
         .collect::<Result<_, _>>()?;
     let job = platform::WindowsJob::new()?;
     let mut group = OwnedGroup {
@@ -573,10 +584,22 @@ fn process_specs(snapshot: &WorkspaceSnapshot) -> Result<Vec<ProcessSpec>, Fusio
     Ok(ordered)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn prepare_command(
     spec: &ProcessSpec,
     workspace: &Path,
     isolated: &BTreeMap<String, String>,
+    use_executable_parent_cwd: bool,
+) -> Result<Command, FusionError> {
+    prepare_command_with_steam(spec, workspace, isolated, use_executable_parent_cwd, None)
+}
+
+fn prepare_command_with_steam(
+    spec: &ProcessSpec,
+    workspace: &Path,
+    isolated: &BTreeMap<String, String>,
+    use_executable_parent_cwd: bool,
+    steam_app_id: Option<&str>,
 ) -> Result<Command, FusionError> {
     let relative = super::fs_safety::validate_relative_path(&spec.executable)?;
     let executable = workspace.join(relative);
@@ -626,22 +649,68 @@ fn prepare_command(
             })?
             .to_owned(),
     );
-    let mut command = Command::new(executable);
-    command.current_dir(workspace).env_clear();
+    let working_dir = if use_executable_parent_cwd {
+        executable
+            .parent()
+            .filter(|parent| parent.starts_with(workspace))
+            .unwrap_or(workspace)
+    } else {
+        workspace
+    };
+    let mut command = Command::new(&executable);
+    command.current_dir(working_dir).env_clear();
     // Minimal OS environment; no launcher tokens, proxy credentials, Python
     // injection variables, or untrusted search-path entries are inherited.
     #[cfg(windows)]
-    if let Some(system_root) = std::env::var_os("SystemRoot") {
-        command
-            .env("SystemRoot", &system_root)
-            .env("WINDIR", &system_root)
-            .env(
-                "PATH",
-                std::path::PathBuf::from(system_root).join("System32"),
-            );
+    {
+        if let Some(system_root) = std::env::var_os("SystemRoot") {
+            let root = std::path::PathBuf::from(&system_root);
+            let sys_paths = [
+                root.join("System32"),
+                root.clone(),
+                root.join("SysWOW64"),
+                root.join("System32").join("Wbem"),
+            ];
+            let safe_path = std::env::join_paths(sys_paths)
+                .unwrap_or_else(|_| root.join("System32").into_os_string());
+            command
+                .env("SystemRoot", &system_root)
+                .env("WINDIR", &system_root)
+                .env("PATH", safe_path);
+        }
+        const SAFE_WINDOWS_OS_VARS: &[&str] = &[
+            "SystemDrive",
+            "ProgramData",
+            "ProgramFiles",
+            "ProgramFiles(x86)",
+            "CommonProgramFiles",
+            "CommonProgramFiles(x86)",
+            "PUBLIC",
+            "USERPROFILE",
+            "HOMEDRIVE",
+            "HOMEPATH",
+            "USERNAME",
+            "COMPUTERNAME",
+            "OS",
+            "COMSPEC",
+            "NUMBER_OF_PROCESSORS",
+            "PROCESSOR_ARCHITECTURE",
+            "PROCESSOR_ARCHITEW6432",
+            "PROCESSOR_IDENTIFIER",
+            "PROCESSOR_LEVEL",
+            "PROCESSOR_REVISION",
+        ];
+        for name in SAFE_WINDOWS_OS_VARS {
+            if let Some(value) = std::env::var_os(name) {
+                command.env(name, value);
+            }
+        }
     }
     for argument in &spec.args {
         command.arg(expand(argument, &variables)?);
+    }
+    if let Some(app_id) = steam_app_id {
+        command.env("SteamAppId", app_id).env("SteamGameId", app_id);
     }
     for (name, value) in &spec.env {
         let upper = name.to_ascii_uppercase();

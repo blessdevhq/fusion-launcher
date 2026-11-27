@@ -282,6 +282,7 @@ impl FusionService {
         environment: ServiceEnvironment,
     ) -> Result<Self, FusionError> {
         super::fs_safety::ensure_directory(library_root)?;
+        super::steam_overlay::recover_stale_overlays(library_root);
         Ok(Self {
             inner: Arc::new(ServiceInner {
                 library_root: library_root.to_owned(),
@@ -1187,7 +1188,7 @@ impl FusionService {
                 continue;
             }
             for input in snapshot.inputs.values() {
-                if let LayerInput::LocalDirectory { root } = input {
+                if let LayerInput::LocalDirectory { root, .. } = input {
                     let key = root.to_string_lossy().to_ascii_lowercase();
                     if seen_local_roots.insert(key) {
                         known_local_roots.push(root.clone());
@@ -1207,7 +1208,7 @@ impl FusionService {
                     active
                         .as_ref()
                         .and_then(|snapshot| match snapshot.inputs.get(&layer.id) {
-                            Some(LayerInput::LocalDirectory { root }) => {
+                            Some(LayerInput::LocalDirectory { root, .. }) => {
                                 Some(root.to_string_lossy().into_owned())
                             }
                             _ => None,
@@ -1331,9 +1332,29 @@ pub(crate) fn critical_inventory(
     let mut files = BTreeMap::new();
     for id in &snapshot.plan.selected_layers {
         if let Some(layer) = snapshot.manifest.layers.get(id) {
-            let locator_files = match &layer.source {
-                LayerSource::LocalLocator { locator } => locator.key_files.as_slice(),
-                _ => &[],
+            let locator_files: Vec<super::schema::CriticalFileSpec> = match &layer.source {
+                LayerSource::LocalLocator { locator } => {
+                    let empty = BTreeMap::new();
+                    let key_digests = match snapshot.inputs.get(id) {
+                        Some(LayerInput::LocalDirectory { key_digests, .. }) => key_digests,
+                        _ => &empty,
+                    };
+                    locator
+                        .key_files
+                        .iter()
+                        .map(|file| {
+                            let mut resolved = file.clone();
+                            resolved.blake3 = super::workspace::effective_locator_digest(
+                                file,
+                                key_digests,
+                                locator.match_by_path_only,
+                            )
+                            .to_owned();
+                            resolved
+                        })
+                        .collect()
+                }
+                _ => Vec::new(),
             };
             let critical = match snapshot.inputs.get(id) {
                 Some(LayerInput::Cas {
@@ -1777,7 +1798,7 @@ impl FusionService {
                     let mut candidates = Vec::new();
                     if let Some(path) = request.local_paths.get(id) {
                         candidates.push(PathBuf::from(path));
-                    } else if let Some(LayerInput::LocalDirectory { root }) =
+                    } else if let Some(LayerInput::LocalDirectory { root, .. }) =
                         old.as_ref().and_then(|snapshot| snapshot.inputs.get(id))
                     {
                         candidates.push(root.clone());
@@ -2113,9 +2134,15 @@ impl FusionService {
                     .and_then(|record| record.external_workspace_root);
                 let assembler = service.assembler(&game, external.as_deref())?;
                 service.progress(&game, &owner.id, "remove", None)?;
+                let library = service.inner.library_root.clone();
+                let game_id = game.clone();
                 // Ownership-based pruning can retain unknown files. Disconnection
                 // keeps their snapshot references and all saves/CAS objects.
-                let retained = tokio::task::spawn_blocking(move || assembler.remove_installation())
+                let retained =
+                    tokio::task::spawn_blocking(move || -> Result<Vec<String>, FusionError> {
+                        super::steam_overlay::recover_overlay_for_game(&library, &game_id)?;
+                        assembler.remove_installation()
+                    })
                     .await
                     .map_err(|_| internal_error())??;
                 if !retained.is_empty() {
@@ -2185,6 +2212,26 @@ impl FusionService {
             external.as_deref().map(Path::new),
         )?;
         cancel.check()?;
+        if let Some(steam_target) =
+            super::steam_overlay::detect_steam_overlay_target(&lease.snapshot)
+        {
+            let library = self.inner.library_root.clone();
+            let trust = Arc::new(StorageTrust(self.inner.storage.clone()));
+            let service = self.clone();
+            let game_ref = game.clone();
+            let op_id = operation_id.to_owned();
+            super::steam_overlay::run_steam_overlay_launch(
+                library,
+                lease,
+                steam_target,
+                trust,
+                cancel.clone(),
+                move || service.progress(&game_ref, &op_id, "running", None),
+                Arc::new(super::steam_overlay::RealSteamLaunchDriver),
+            )
+            .await?;
+            return Ok(());
+        }
         let source = self.source(&game.source_id)?;
         let sync = Arc::new(ServiceSyncVerifier {
             bound: BoundManifestSyncVerifier {

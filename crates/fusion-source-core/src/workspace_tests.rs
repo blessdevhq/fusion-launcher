@@ -370,6 +370,7 @@ fn local_locator_lease_preserves_original_permissions_and_rechecks_key_hashes() 
         "base".into(),
         LayerInput::LocalDirectory {
             root: local.clone(),
+            key_digests: std::collections::BTreeMap::new(),
         },
     );
     let before = fs::metadata(local.join("data/static.bin"))
@@ -582,6 +583,7 @@ fn actual_cross_volume_locator_requires_an_explicit_available_link_strategy() {
         "base".into(),
         LayerInput::LocalDirectory {
             root: local.clone(),
+            key_digests: std::collections::BTreeMap::new(),
         },
     );
     let manifest = canonical(&document);
@@ -800,7 +802,10 @@ fn prelaunch_classifies_an_original_locator_key_changed_after_lease_release() {
     let mut inputs = f.inputs.clone();
     inputs.insert(
         "base".into(),
-        LayerInput::LocalDirectory { root: base.clone() },
+        LayerInput::LocalDirectory {
+            root: base.clone(),
+            key_digests: std::collections::BTreeMap::new(),
+        },
     );
     let lease = f.assemble(&manifest, &inputs).unwrap();
     let snapshot = lease.snapshot.clone();
@@ -900,6 +905,7 @@ fn large_local_base_externalizes_inventory_bounds_leases_and_cleans_up() {
         "base".into(),
         LayerInput::LocalDirectory {
             root: local.clone(),
+            key_digests: std::collections::BTreeMap::new(),
         },
     );
     let first = f.assemble(&manifest, &inputs).unwrap();
@@ -967,6 +973,7 @@ fn local_base_supports_bracketed_filenames_across_assemble_active_and_cleanup() 
         "base".into(),
         LayerInput::LocalDirectory {
             root: local.clone(),
+            key_digests: std::collections::BTreeMap::new(),
         },
     );
     let first = f.assemble(&manifest, &inputs).unwrap();
@@ -1017,6 +1024,7 @@ fn workspace_on_base_volume_supports_external_root_and_same_volume_fallback() {
         "base".into(),
         LayerInput::LocalDirectory {
             root: local.clone(),
+            key_digests: std::collections::BTreeMap::new(),
         },
     );
 
@@ -1059,4 +1067,55 @@ fn workspace_on_base_volume_supports_external_root_and_same_volume_fallback() {
 fn fs_safety_supports_hard_links_on_local_temp_directory() {
     let temp = tempfile::tempdir().unwrap();
     assert!(fs_safety::supports_hard_links(temp.path()).unwrap());
+}
+
+#[test]
+fn archive_subpath_projects_and_copies_writable_files_under_mount_path() {
+    let mut f = fixture();
+    let wrapped_dir = f.temporary.path().join("wrapped-mod");
+    fs::create_dir_all(wrapped_dir.join("Wrapper-v1.0/config")).unwrap();
+    fs::write(wrapped_dir.join("Wrapper-v1.0/xlive.dll"), b"MZ-xlive").unwrap();
+    fs::write(
+        wrapped_dir.join("Wrapper-v1.0/config/settings.ini"),
+        b"[cfg]\nmode=coop\n",
+    )
+    .unwrap();
+    let wrapped_obj = f.cas.import_directory(&wrapped_dir).unwrap();
+    f.inputs.insert(
+        "wrapped-mod".into(),
+        LayerInput::Cas {
+            digest: wrapped_obj.digest,
+            runtime_lock: None,
+        },
+    );
+
+    let mut doc = document(RUNTIME_ONE, "1");
+    doc["layers"].as_array_mut().unwrap().push(json!({
+        "id": "wrapped-mod",
+        "kind": "mod",
+        "depends_on": ["runtime"],
+        "source": { "kind": "user_provided" },
+        "mount_path": "GTAIV",
+        "archive_subpath": "Wrapper-v1.0",
+        "writable_copy_paths": ["config/settings.ini"]
+    }));
+    let manifest = canonical(&doc);
+    let assembled = f.assemble(&manifest, &f.inputs).unwrap();
+
+    let projected_dll = assembled.snapshot.workspace_root.join("GTAIV/xlive.dll");
+    let projected_ini = assembled
+        .snapshot
+        .workspace_root
+        .join("GTAIV/config/settings.ini");
+    assert_eq!(fs::read(&projected_dll).unwrap(), b"MZ-xlive");
+    assert_eq!(fs::read(&projected_ini).unwrap(), b"[cfg]\nmode=coop\n");
+    assert!(!fs::metadata(&projected_ini)
+        .unwrap()
+        .permissions()
+        .readonly());
+    assert!(!assembled
+        .snapshot
+        .workspace_root
+        .join("GTAIV/Wrapper-v1.0")
+        .exists());
 }

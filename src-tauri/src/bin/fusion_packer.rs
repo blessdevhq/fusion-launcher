@@ -191,6 +191,7 @@ fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Command, Fusio
                     critical_files,
                     auto_main_executable: values.contains_key("--auto-main-executable"),
                     attestation,
+                    archive_subpath: None,
                 }),
             })
         }

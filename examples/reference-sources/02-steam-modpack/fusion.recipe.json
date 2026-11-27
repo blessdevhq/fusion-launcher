@@ -1,0 +1,88 @@
+{
+  "source_info": {
+    "id": "fusion-ref-steam-modpack",
+    "name": "Fusion Reference: Non-Destructive Steam/GOG Modpack",
+    "maintainer": "Fusion Community"
+  },
+  "base_url": "https://blessdevhq.github.io/fusion-ref-steam-modpack/",
+  "packages": [
+    {
+      "id": "classic-rpg-remaster",
+      "title": "Classic RPG Community Modpack (Reference)",
+      "version": "1.0.0",
+      "platform": "pc",
+      "metadata": {
+        "category": "modpack",
+        "summary": "Non-destructive modpack reference layered via local_locator over a user-owned Steam/GOG/Epic installation with writable user INI isolation and savedata protection.",
+        "homepage_url": "https://github.com/blessdevhq/fusion-launcher",
+        "license": "MIT",
+        "tags": ["steam", "gog", "modpack", "translation"]
+      },
+      "capabilities": {
+        "required": [
+          "core.layers.v1",
+          "vfs.hardlink.v1",
+          "local_locator.v1",
+          "core.config_templates.v1",
+          "persistence.saves.v1"
+        ],
+        "optional": []
+      },
+      "layers": [
+        {
+          "id": "base-game",
+          "title": "User-Owned Base Game (Steam/GOG/Epic)",
+          "description": "Locates the player's legally owned local installation without redistributing base game files.",
+          "kind": "base",
+          "writable_copy_paths": ["config/user.ini"],
+          "local_locator": {
+            "reference_dir": "./test-local-base",
+            "store": "steam",
+            "app_id": "377160",
+            "path_hints": ["ClassicRPG"],
+            "key_files": [
+              { "path": "game.exe", "role": "main_executable" }
+            ]
+          }
+        },
+        {
+          "id": "community-fixes",
+          "title": "Community Fixes",
+          "kind": "mod",
+          "depends_on": ["base-game"],
+          "local_path": "./layers/community-fixes",
+          "archive": "zip",
+          "mount_path": "mods/fixes"
+        },
+        {
+          "id": "hd-ui-translation",
+          "title": "HD UI & Localization Pack",
+          "kind": "addon",
+          "optional": true,
+          "default_enabled": true,
+          "depends_on": ["community-fixes"],
+          "local_path": "./layers/hd-ui-translation",
+          "archive": "zip",
+          "mount_path": "mods/localization"
+        }
+      ],
+      "config_templates": [
+        {
+          "id": "modloader-ini",
+          "path": "config/modloader.ini",
+          "format": "ini",
+          "template": "[Display]\nwidth={{DISPLAY_WIDTH}}\nheight={{DISPLAY_HEIGHT}}\nrefresh={{REFRESH_RATE}}\n[Addons]\nhd_ui={{ADDON_ENABLED:hd-ui-translation}}\n"
+        }
+      ],
+      "persistence": {
+        "data_paths": ["workspace/saves"]
+      },
+      "launch": {
+        "id": "default",
+        "executable": "game.exe",
+        "args": [],
+        "role": "primary"
+      }
+    }
+  ]
+}

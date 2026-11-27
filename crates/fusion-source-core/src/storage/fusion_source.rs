@@ -653,22 +653,24 @@ fn reserve_source(
     index: &CanonicalSourceIndex,
     url: &str,
 ) -> Result<(), FusionError> {
-    let existing: Option<(String, String, Option<String>)> = tx
+    let existing: Option<(String, String, Option<String>, i64)> = tx
         .query_row(
-            "SELECT id,url,public_key FROM fusion_sources WHERE id=?1 COLLATE NOCASE",
+            "SELECT id,url,public_key,connected FROM fusion_sources WHERE id=?1 COLLATE NOCASE",
             params![index.source_info.id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()
         .map_err(database_error)?;
-    if let Some((old_id, old_url, key)) = existing {
+    if let Some((old_id, old_url, key, connected)) = existing {
         if key != index.source_info.public_key {
             return Err(FusionError::new(
                 ErrorCode::InvalidSourceSignature,
                 "The source public key differs from its reserved identity.",
             ));
         }
-        if old_id != index.source_info.id || old_url != url {
+        let allow_promotion = connected == 0
+            && crate::signatures::is_offline_local_promotion(&old_url, url, key.as_deref());
+        if old_id != index.source_info.id || (old_url != url && !allow_promotion) {
             return Err(FusionError::new(
                 ErrorCode::DuplicateId,
                 "The source ID is already reserved with another spelling, URL or public key.",
@@ -688,7 +690,14 @@ fn write_source(
     reserve_game_names(tx, index)?;
     let now = Utc::now().to_rfc3339();
     let index_json = serde_json::to_string(index).map_err(json_error)?;
-    tx.execute("INSERT INTO fusion_sources(id,url,public_key,index_json,connected,connected_at,refreshed_at,name) VALUES (?1,?2,?3,?4,1,?5,?5,?6) ON CONFLICT(id) DO UPDATE SET index_json=excluded.index_json, name=excluded.name, connected=1, refreshed_at=excluded.refreshed_at",params![index.source_info.id,url,index.source_info.public_key,index_json,now,index.source_info.name]).map_err(database_error)?;
+    tx.execute("INSERT INTO fusion_sources(id,url,public_key,index_json,connected,connected_at,refreshed_at,name) VALUES (?1,?2,?3,?4,1,?5,?5,?6) ON CONFLICT(id) DO UPDATE SET url=excluded.url, index_json=excluded.index_json, name=excluded.name, connected=1, refreshed_at=excluded.refreshed_at",params![index.source_info.id,url,index.source_info.public_key,index_json,now,index.source_info.name]).map_err(database_error)?;
+    if !url.starts_with("https://offline.fusion.invalid/") {
+        tx.execute(
+            "DELETE FROM fusion_local_sources WHERE source_id=?1",
+            params![index.source_info.id],
+        )
+        .map_err(database_error)?;
+    }
     tx.execute(
         "DELETE FROM fusion_source_entries WHERE source_id=?1",
         params![index.source_info.id],
@@ -1804,5 +1813,53 @@ mod tests {
             )
             .unwrap();
         assert!(store.fusion_get_crash(&first.id).is_err());
+    }
+
+    #[test]
+    fn disconnected_offline_source_can_promote_to_signed_https_with_same_key() {
+        let dir = tempdir().unwrap();
+        let store = RepositoryStore::open(&dir.path().join("db.sqlite")).unwrap();
+        let mut idx = index();
+        // Valid 32-byte Ed25519 public key in standard base64.
+        idx.source_info.public_key = Some("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=".into());
+        let offline_url = "https://offline.fusion.invalid/test-source/source-index.json";
+        let public_url = "https://owner.github.io/test-source/source-index.json";
+
+        store.fusion_add_source(&idx, offline_url).unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO fusion_local_sources(source_id,directory,prepare_eden) VALUES (?1,?2,0)",
+                params![
+                    "test-source",
+                    dir.path().join("dist").to_string_lossy().as_ref()
+                ],
+            )
+            .unwrap();
+
+        // While connected, HTTPS URL with same source_id cannot overwrite offline binding.
+        assert_eq!(
+            store.fusion_add_source(&idx, public_url).unwrap_err().code,
+            ErrorCode::DuplicateId
+        );
+
+        // Once disconnected, promoting offline.fusion.invalid -> GitHub Pages HTTPS with matching key succeeds.
+        store.fusion_remove_source("test-source").unwrap();
+        let promoted = store.fusion_add_source(&idx, public_url).unwrap();
+        assert_eq!(promoted.url, public_url);
+        assert!(store.fusion_local_source("test-source").unwrap().is_none());
+
+        // Once public, moving to another public URL is still rejected even after disconnect.
+        store.fusion_remove_source("test-source").unwrap();
+        assert_eq!(
+            store
+                .fusion_add_source(
+                    &idx,
+                    "https://other.github.io/test-source/source-index.json"
+                )
+                .unwrap_err()
+                .code,
+            ErrorCode::DuplicateId
+        );
     }
 }

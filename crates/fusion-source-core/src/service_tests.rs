@@ -1743,3 +1743,110 @@ async fn save_restore_recovers_before_reopening_active_workspace_after_process_e
         assert!(!PersistenceManager::has_pending_restore(library, &f.game).unwrap());
     }
 }
+
+#[tokio::test]
+async fn match_by_path_only_locator_supports_cross_store_binaries_and_pins_install_time_blake3() {
+    let f = fixture();
+    let root = f._temporary.path();
+    let library = root.join("library");
+    let author_bytes = b"MZ-author-hydra-exe";
+    let steam_bytes = b"MZ-friend-steam-exe";
+    let author_digest = hash(author_bytes);
+    let steam_digest = hash(steam_bytes);
+    assert_ne!(author_digest, steam_digest);
+
+    let steam_dir = root.join("SteamLibrary/steamapps/common/SampleGame");
+    fs::create_dir_all(steam_dir.join("bin")).unwrap();
+    fs::write(steam_dir.join("bin/game.exe"), steam_bytes).unwrap();
+    fs::write(steam_dir.join("data.bin"), b"shared-assets").unwrap();
+
+    // Strict mode (default match_by_path_only = false) rejects a different store binary.
+    let strict_doc = json!({
+        "schema_version": "1.0",
+        "id": "native-game",
+        "title": "Cross Store Game",
+        "version": "1.0.0",
+        "platform": "pc",
+        "layers": [
+            {
+                "id": "base",
+                "kind": "base",
+                "source": {
+                    "kind": "local_locator",
+                    "locator": {
+                        "store": "steam",
+                        "app_id": "12210",
+                        "path_hints": [steam_dir.to_string_lossy().into_owned()],
+                        "key_files": [
+                            {"path": "bin/game.exe", "blake3": author_digest, "role": "main_executable"}
+                        ]
+                    }
+                }
+            }
+        ],
+        "launch": {"id": "default", "executable": "bin/game.exe", "args": [], "role": "primary"}
+    });
+    f.transport.set(INDEX, index(&strict_doc));
+    f.transport
+        .set(MANIFEST, serde_json::to_vec(&strict_doc).unwrap());
+    f.service.source_add(INDEX).await.unwrap();
+    let strict_req = InstallRequest {
+        local_paths: BTreeMap::from([("base".into(), steam_dir.to_string_lossy().into_owned())]),
+        ..Default::default()
+    };
+    let strict_err = f
+        .service
+        .game_install(&f.game, strict_req)
+        .await
+        .unwrap_err();
+    assert_eq!(strict_err.code, ErrorCode::LocalBaseModified);
+
+    // Cross-store mode (match_by_path_only = true) installs over the Steam binary and pins Steam's BLAKE3.
+    let mut flexible_doc = strict_doc;
+    flexible_doc["version"] = json!("1.1.1");
+    flexible_doc["layers"][0]["source"]["locator"]["match_by_path_only"] = json!(true);
+    f.transport.set(INDEX, index(&flexible_doc));
+    f.transport
+        .set(MANIFEST, serde_json::to_vec(&flexible_doc).unwrap());
+    f.service.source_refresh(&f.game.source_id).await.unwrap();
+
+    let flex_req = InstallRequest {
+        local_paths: BTreeMap::from([("base".into(), steam_dir.to_string_lossy().into_owned())]),
+        ..Default::default()
+    };
+    let installed = f.service.game_install(&f.game, flex_req).await.unwrap();
+    assert_eq!(installed.status, "completed");
+
+    let state = f.service.game_get_state(&f.game).await.unwrap();
+    let main_exe = state
+        .executables
+        .iter()
+        .find(|exe| exe.path == "bin/game.exe")
+        .expect("installed locator executable");
+    assert_eq!(main_exe.blake3, steam_digest);
+    assert!(!main_exe.trusted);
+
+    // Launching requires trusting the actual Steam binary digest.
+    let launch_blocked = f.service.game_launch(&f.game).await.unwrap_err();
+    assert_eq!(launch_blocked.code, ErrorCode::UntrustedExecutable);
+
+    f.service
+        .game_trust_executable(&f.game, "bin/game.exe", &steam_digest)
+        .await
+        .unwrap();
+    let trusted_state = f.service.game_get_state(&f.game).await.unwrap();
+    assert!(trusted_state.blockers.is_empty());
+
+    // PreLaunchIntegrityGuard still detects post-install tampering of the Steam executable.
+    let lease = super::workspace::WorkspaceAssembler::open(&library, &f.game)
+        .unwrap()
+        .active()
+        .unwrap()
+        .unwrap();
+    let snapshot = lease.snapshot.clone();
+    drop(lease);
+    fs::write(steam_dir.join("bin/game.exe"), b"tampered-after-install").unwrap();
+    let guard_err =
+        super::integrity::PreLaunchIntegrityGuard::verify_integrity(&snapshot).unwrap_err();
+    assert_eq!(guard_err.code, ErrorCode::LocalBaseModified);
+}

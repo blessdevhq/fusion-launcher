@@ -21,7 +21,7 @@ use super::packer::{BuildReport, PackerEngine, PackerRecipe};
 use super::persistence::PersistenceRoots;
 use super::plan::{PlanBuilder, PlanOptions};
 use super::resolver::{ManifestFetcher, VerifiedManifest};
-use super::schema::SourceIndex;
+use super::schema::{ArchiveFormat, GameManifest, LayerSource, SourceIndex};
 use super::workspace::{AssembledWorkspace, WorkspaceAssembler, WorkspaceBuildOptions};
 
 const SOURCE_URL: &str = "https://author.example/";
@@ -1262,4 +1262,195 @@ fn packer_authors_and_verifies_domain_neutral_package_recipe() {
     );
     assert!(manifest_json["persistence"].get("saves_paths").is_none());
     assert_eq!(manifest_json["metadata"]["license"], "MIT");
+}
+
+#[test]
+fn user_provided_layer_packs_without_shipping_payload() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let runtime_dir = root.join("runtime");
+    fs::create_dir_all(&runtime_dir).unwrap();
+    fs::write(runtime_dir.join("recomp.exe"), b"MZ-recomp").unwrap();
+
+    let recipe_path = root.join("fusion.recipe.json");
+    let recipe = json!({
+        "source_info": { "id": "recomp-src", "name": "Recomp Source" },
+        "base_url": "https://recomp.example.org/source/",
+        "packages": [{
+            "id": "fan-port",
+            "title": "Fan Port",
+            "version": "1.0.0",
+            "layers": [
+                {
+                    "id": "runtime",
+                    "kind": "runtime",
+                    "local_path": "runtime",
+                    "archive": "zip",
+                    "auto_main_executable": true
+                },
+                {
+                    "id": "user-rom",
+                    "kind": "base",
+                    "content": "generic",
+                    "mount_path": "rom",
+                    "user_provided": {
+                        "instructions": "Select your legally dumped ROM file.",
+                        "archive": "raw"
+                    }
+                }
+            ],
+            "runtime": {
+                "layer_id": "runtime",
+                "executable": "recomp.exe",
+                "args": []
+            }
+        }]
+    });
+    fs::write(&recipe_path, serde_json::to_vec_pretty(&recipe).unwrap()).unwrap();
+
+    let dist = root.join("dist");
+    let report = PackerEngine::new().build_file(&recipe_path, &dist).unwrap();
+    assert_eq!(report.artifacts.len(), 1);
+    PackerEngine::new().verify(&dist).unwrap();
+
+    let manifest: GameManifest =
+        serde_json::from_slice(&fs::read(dist.join("manifests/fan-port.json")).unwrap()).unwrap();
+    let user_layer = manifest
+        .layers
+        .iter()
+        .find(|layer| layer.id == "user-rom")
+        .unwrap();
+    assert_eq!(
+        user_layer.source,
+        LayerSource::UserProvided {
+            instructions: Some("Select your legally dumped ROM file.".into()),
+            archive: ArchiveFormat::Raw,
+        }
+    );
+
+    let bad_recipe_path = root.join("bad-recipe.json");
+    let bad_recipe = json!({
+        "source_info": { "id": "recomp-src", "name": "Recomp Source" },
+        "base_url": "https://recomp.example.org/source/",
+        "packages": [{
+            "id": "fan-port",
+            "title": "Fan Port",
+            "version": "1.0.0",
+            "layers": [{
+                "id": "user-rom",
+                "kind": "base",
+                "local_path": "runtime",
+                "user_provided": {
+                    "archive": "raw"
+                }
+            }],
+            "launch": {
+                "id": "default",
+                "executable": "recomp.exe",
+                "role": "primary"
+            }
+        }]
+    });
+    fs::write(
+        &bad_recipe_path,
+        serde_json::to_vec_pretty(&bad_recipe).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        PackerEngine::new()
+            .build_file(&bad_recipe_path, &root.join("dist-bad"))
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidManifest
+    );
+}
+
+#[test]
+fn archive_subpath_packs_verifies_and_rejects_empty_match() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let runtime_dir = root.join("runtime");
+    fs::create_dir_all(&runtime_dir).unwrap();
+    fs::write(runtime_dir.join("game.exe"), b"MZ-base").unwrap();
+
+    let zip_path = root.join("wrapped.zip");
+    {
+        let file = fs::File::create(&zip_path).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        let opts = zip::write::SimpleFileOptions::default();
+        writer.start_file("Wrapper-v1.0/xlive.dll", opts).unwrap();
+        writer.write_all(b"MZ-xlive").unwrap();
+        writer
+            .start_file("Wrapper-v1.0/config/settings.ini", opts)
+            .unwrap();
+        writer.write_all(b"[cfg]\nx=1\n").unwrap();
+        writer.finish().unwrap();
+    }
+
+    let key_path = root.join("signing.pem");
+    super::signatures::keygen(&key_path).unwrap();
+
+    let recipe = json!({
+        "source_info": { "id": "subpath-src", "name": "Subpath Source" },
+        "base_url": "https://subpath.example.org/source/",
+        "packages": [{
+            "id": "wrapped-pkg",
+            "title": "Wrapped Package",
+            "version": "1.0.0",
+            "platform": "pc",
+            "launch": { "id": "default", "executable": "GTAIV/game.exe", "role": "primary" },
+            "layers": [
+                {
+                    "id": "base",
+                    "kind": "runtime",
+                    "local_path": "runtime",
+                    "mount_path": "GTAIV",
+                    "auto_main_executable": true
+                },
+                {
+                    "id": "wrapped",
+                    "kind": "mod",
+                    "depends_on": ["base"],
+                    "local_path": "wrapped.zip",
+                    "archive": "zip",
+                    "mount_path": "GTAIV",
+                    "archive_subpath": "Wrapper-v1.0",
+                    "critical_files": [{ "path": "xlive.dll", "role": "injector_dll" }],
+                    "writable_copy_paths": ["config/settings.ini"]
+                }
+            ]
+        }]
+    });
+    let recipe_path = root.join("recipe.json");
+    fs::write(&recipe_path, serde_json::to_vec_pretty(&recipe).unwrap()).unwrap();
+
+    let engine = PackerEngine::new();
+    let dist = root.join("dist");
+    engine
+        .build_file_with_signing_key(&recipe_path, &dist, Some(&key_path))
+        .unwrap();
+    let audit = engine.verify(&dist).unwrap();
+    assert_eq!(audit.artifacts_verified, 2);
+    assert_eq!(audit.manifests_verified, 1);
+
+    let manifest: GameManifest =
+        serde_json::from_slice(&fs::read(dist.join("manifests/wrapped-pkg.json")).unwrap())
+            .unwrap();
+    let wrapped = manifest
+        .layers
+        .iter()
+        .find(|layer| layer.id == "wrapped")
+        .unwrap();
+    assert_eq!(wrapped.archive_subpath.as_deref(), Some("Wrapper-v1.0"));
+    assert_eq!(wrapped.critical_files.len(), 1);
+    assert_eq!(wrapped.critical_files[0].path, "xlive.dll");
+
+    let mut bad_recipe = recipe;
+    bad_recipe["packages"][0]["layers"][1]["archive_subpath"] = json!("NoSuchDir");
+    let bad_path = root.join("bad-subpath.json");
+    fs::write(&bad_path, serde_json::to_vec_pretty(&bad_recipe).unwrap()).unwrap();
+    let err = engine
+        .build_file_with_signing_key(&bad_path, &root.join("dist-bad"), Some(&key_path))
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidManifest);
 }

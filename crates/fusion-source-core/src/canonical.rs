@@ -104,6 +104,8 @@ pub struct CanonicalLayer {
     pub transport_digest: Option<DigestSpec>,
     pub size_bytes: Option<u64>,
     pub mount_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_subpath: Option<String>,
     pub optional: bool,
     pub default_enabled: bool,
     /// Layer-relative patterns; planning resolves them beneath this layer's mount_path.
@@ -127,6 +129,7 @@ impl From<LayerSpec> for CanonicalLayer {
             transport_digest: layer.transport_digest,
             size_bytes: layer.size_bytes,
             mount_path: layer.mount_path,
+            archive_subpath: layer.archive_subpath,
             optional: layer.optional,
             default_enabled: layer.default_enabled,
             writable_copy_paths: layer.writable_copy_paths,
@@ -151,6 +154,7 @@ impl From<CanonicalLayer> for LayerSpec {
             transport_digest: layer.transport_digest,
             size_bytes: layer.size_bytes,
             mount_path: layer.mount_path,
+            archive_subpath: layer.archive_subpath,
             optional: layer.optional,
             default_enabled: layer.default_enabled,
             writable_copy_paths: layer.writable_copy_paths,

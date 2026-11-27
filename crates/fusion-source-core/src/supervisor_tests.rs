@@ -74,7 +74,8 @@ fn parameters_are_literal_vectors_and_save_environment_cannot_escape() {
         ("APPDATA".into(), "C:/owned/appdata".into()),
         ("LOCALAPPDATA".into(), "C:/owned/localappdata".into()),
     ]);
-    let command = prepare_command(&spec, Path::new("C:/owned/workspace"), &environment).unwrap();
+    let command =
+        prepare_command(&spec, Path::new("C:/owned/workspace"), &environment, true).unwrap();
     let args: Vec<_> = command
         .get_args()
         .map(|value| value.to_string_lossy().into_owned())
@@ -91,27 +92,124 @@ fn parameters_are_literal_vectors_and_save_environment_cannot_escape() {
         .env
         .insert("appdata".into(), "C:/Users/private".into());
     assert_eq!(
-        prepare_command(&invalid, Path::new("C:/owned/workspace"), &environment)
-            .unwrap_err()
-            .code,
+        prepare_command(
+            &invalid,
+            Path::new("C:/owned/workspace"),
+            &environment,
+            true
+        )
+        .unwrap_err()
+        .code,
         ErrorCode::InvalidEnvironment
     );
     invalid = spec.clone();
     invalid.executable = "bin/cmd.exe".into();
     assert_eq!(
-        prepare_command(&invalid, Path::new("C:/owned/workspace"), &environment)
-            .unwrap_err()
-            .code,
+        prepare_command(
+            &invalid,
+            Path::new("C:/owned/workspace"),
+            &environment,
+            true
+        )
+        .unwrap_err()
+        .code,
         ErrorCode::ProcessLaunchFailed
     );
     invalid = spec;
     invalid.args = vec!["{{UNKNOWN}}".into()];
     assert_eq!(
-        prepare_command(&invalid, Path::new("C:/owned/workspace"), &environment)
-            .unwrap_err()
-            .code,
+        prepare_command(
+            &invalid,
+            Path::new("C:/owned/workspace"),
+            &environment,
+            true
+        )
+        .unwrap_err()
+        .code,
         ErrorCode::InvalidEnvironment
     );
+}
+
+#[test]
+fn prepare_command_uses_executable_parent_dir_and_safe_windows_env() {
+    let environment = BTreeMap::from([
+        ("APPDATA".into(), "C:/owned/appdata".into()),
+        ("LOCALAPPDATA".into(), "C:/owned/localappdata".into()),
+    ]);
+    let nested_spec = ProcessSpec {
+        id: "game".into(),
+        executable: "bin/game.exe".into(),
+        args: Vec::new(),
+        env: BTreeMap::new(),
+        depends_on: Vec::new(),
+        role: ProcessRole::Primary,
+    };
+    let nested_cmd = prepare_command(
+        &nested_spec,
+        Path::new("C:/owned/workspace"),
+        &environment,
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        nested_cmd.get_current_dir(),
+        Some(Path::new("C:/owned/workspace/bin"))
+    );
+
+    let runtime_wrapper = prepare_command(
+        &nested_spec,
+        Path::new("C:/owned/workspace"),
+        &environment,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        runtime_wrapper.get_current_dir(),
+        Some(Path::new("C:/owned/workspace"))
+    );
+
+    let root_spec = ProcessSpec {
+        executable: "game.exe".into(),
+        ..nested_spec
+    };
+    let root_cmd = prepare_command(
+        &root_spec,
+        Path::new("C:/owned/workspace"),
+        &environment,
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        root_cmd.get_current_dir(),
+        Some(Path::new("C:/owned/workspace"))
+    );
+
+    let envs: BTreeMap<String, String> = nested_cmd
+        .get_envs()
+        .filter_map(|(k, v)| {
+            v.map(|val| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    val.to_string_lossy().into_owned(),
+                )
+            })
+        })
+        .collect();
+    assert_eq!(
+        envs.get("APPDATA").map(String::as_str),
+        Some("C:/owned/appdata")
+    );
+    assert_eq!(
+        envs.get("LOCALAPPDATA").map(String::as_str),
+        Some("C:/owned/localappdata")
+    );
+    assert!(!envs.contains_key("FUSION_SECRET"));
+    #[cfg(windows)]
+    if let Some(path) = envs.get("PATH") {
+        let lower = path.to_ascii_lowercase();
+        assert!(lower.contains("system32"));
+        assert!(lower.contains("syswow64"));
+    }
 }
 
 #[cfg(windows)]
@@ -330,7 +428,10 @@ mod native {
                 &plan,
                 &BTreeMap::from([(
                     "base".into(),
-                    LayerInput::LocalDirectory { root: base.clone() },
+                    LayerInput::LocalDirectory {
+                        root: base.clone(),
+                        key_digests: BTreeMap::new(),
+                    },
                 )]),
                 &context,
                 &PersistenceRoots {

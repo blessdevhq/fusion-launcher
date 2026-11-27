@@ -992,6 +992,7 @@ async fn local_locator_verifies_keys_and_reports_volume_without_mutating_origina
             blake3: digest(b"correct").value,
             role: CriticalFileRole::MainExecutable,
         }],
+        match_by_path_only: false,
     };
     let found = resolver
         .resolve(&locator, &library, &Cancellation::default())

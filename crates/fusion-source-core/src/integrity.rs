@@ -113,14 +113,20 @@ fn check_integrity(
         })?;
         let locator_files = match &layer.source {
             LayerSource::LocalLocator { locator } => {
-                let LayerInput::LocalDirectory { root } = input else {
+                let LayerInput::LocalDirectory { root, key_digests } = input else {
                     return Err(FusionError::new(
                         ErrorCode::LocalBaseModified,
                         "The local base binding is unavailable.",
                     ));
                 };
                 // Check originals even when a mod replaces the projected path.
+                let mut resolved_keys = Vec::with_capacity(locator.key_files.len());
                 for file in &locator.key_files {
+                    let expected_digest = super::workspace::effective_locator_digest(
+                        file,
+                        key_digests,
+                        locator.match_by_path_only,
+                    );
                     let relative = fs_safety::validate_relative_path(&file.path)?;
                     let path = root.join(relative);
                     directories.push(
@@ -133,7 +139,7 @@ fn check_integrity(
                         &mut handle,
                         &DigestSpec {
                             algorithm: DigestAlgorithm::Blake3,
-                            value: file.blake3.clone(),
+                            value: expected_digest.to_owned(),
                         },
                     )
                     .map_err(|_| local_error(id, &file.path))?;
@@ -144,12 +150,15 @@ fn check_integrity(
                         fs_safety::identity_from_file(&handle)
                             .map_err(|_| local_error(id, &file.path))?,
                     );
-                    verified_key_digests.insert(key, file.blake3.clone());
+                    verified_key_digests.insert(key, expected_digest.to_owned());
                     handles.push(handle);
+                    let mut resolved = file.clone();
+                    resolved.blake3 = expected_digest.to_owned();
+                    resolved_keys.push(resolved);
                 }
-                locator.key_files.as_slice()
+                resolved_keys
             }
-            _ => &[],
+            _ => Vec::new(),
         };
         let declared = match input {
             LayerInput::Cas {

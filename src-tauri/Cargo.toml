@@ -30,6 +30,10 @@ name = "fusion-local"
 path = "src/bin/fusion_local.rs"
 
 [[bin]]
+name = "fusion"
+path = "src/bin/fusion.rs"
+
+[[bin]]
 name = "fusion-torrent"
 path = "src/sidecar_fallback.rs"
 required-features = ["rqbit-fallback"]

@@ -1,0 +1,3 @@
+# Reference Prompt Preset (Synthetic Test Stub)
+mode = concise_notes
+language = auto

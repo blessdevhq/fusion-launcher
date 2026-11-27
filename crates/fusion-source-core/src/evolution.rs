@@ -502,6 +502,9 @@ fn validate_layer(layer: &LayerSpec) -> Result<(), FusionError> {
         nonempty(title, "layers.title")?;
     }
     validate_relative_path(&layer.mount_path, false, true, "layers.mount_path")?;
+    if let Some(subpath) = &layer.archive_subpath {
+        validate_relative_path(subpath, false, false, "layers.archive_subpath")?;
+    }
     let mut dependencies = BTreeSet::new();
     for dependency in &layer.depends_on {
         validate_id(dependency, "layers.depends_on")?;
@@ -934,6 +937,18 @@ pub(crate) fn mounted_path(mount: &str, relative: &str) -> String {
         relative.to_owned()
     } else {
         format!("{mount}/{relative}")
+    }
+}
+
+pub fn strip_archive_subpath<'a>(path: &'a str, subpath: Option<&str>) -> Option<&'a str> {
+    let prefix = subpath
+        .map(|s| s.trim_matches('/'))
+        .filter(|s| !s.is_empty());
+    match prefix {
+        None => Some(path),
+        Some(dir) => path
+            .strip_prefix(dir)
+            .and_then(|rest| rest.strip_prefix('/')),
     }
 }
 

@@ -1,0 +1,57 @@
+name: Publish Fusion Source
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Locate or build fusion CLI
+        shell: pwsh
+        run: |
+          if ($env:FUSION_CLI_BIN -and (Test-Path $env:FUSION_CLI_BIN)) {
+            "FUSION_BIN=$env:FUSION_CLI_BIN" | Out-File -FilePath $env:GITHUB_ENV -Append
+          } elseif (Get-Command fusion -ErrorAction SilentlyContinue) {
+            "FUSION_BIN=fusion" | Out-File -FilePath $env:GITHUB_ENV -Append
+          } else {
+            throw "Set FUSION_CLI_BIN (or add fusion to PATH) before running CI publication."
+          }
+      - name: Write signing key
+        shell: pwsh
+        env:
+          FUSION_SIGNING_KEY_PEM: ${{ secrets.FUSION_SIGNING_KEY_PEM }}
+        run: |
+          if (-not $env:FUSION_SIGNING_KEY_PEM) { throw "Set secret FUSION_SIGNING_KEY_PEM" }
+          $keyPath = Join-Path $env:RUNNER_TEMP "fusion-signing.pem"
+          [System.IO.File]::WriteAllText($keyPath, $env:FUSION_SIGNING_KEY_PEM)
+          "FUSION_SIGNING_KEY_PATH=$keyPath" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Pack, test and stage GitHub Pages site
+        shell: pwsh
+        run: |
+          & $env:FUSION_BIN pack --recipe .\fusion.recipe.json --out .\dist --signing-key $env:FUSION_SIGNING_KEY_PATH
+          & $env:FUSION_BIN test --source-dir .\dist --local-base base-game=.\test-local-base
+          & $env:FUSION_BIN publish --source-dir .\dist --out .\site --public-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"
+      - name: Cleanup key
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:FUSION_SIGNING_KEY_PATH -and (Test-Path $env:FUSION_SIGNING_KEY_PATH)) {
+            Remove-Item -Force $env:FUSION_SIGNING_KEY_PATH
+          }
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./site
+      - uses: actions/deploy-pages@v4

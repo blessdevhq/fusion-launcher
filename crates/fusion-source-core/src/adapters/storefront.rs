@@ -207,7 +207,16 @@ impl StorefrontInventory for WindowsStorefrontInventory {
                     LocalStore::Gog => roots
                         .gog_games
                         .extend(registry.gog_games(&cancellation.caller)?),
-                    _ => {}
+                    LocalStore::Manual => {
+                        roots
+                            .steam_roots
+                            .splice(0..0, registry.steam_roots(&cancellation.caller)?)
+                            .for_each(drop);
+                        roots
+                            .gog_games
+                            .extend(registry.gog_games(&cancellation.caller)?);
+                    }
+                    LocalStore::Epic => {}
                 }
             }
             let mut found = CandidateSet::default();
@@ -234,7 +243,16 @@ impl StorefrontInventory for WindowsStorefrontInventory {
                         scan_epic(&root, app_id.as_deref(), &cancellation, &mut found)?;
                     }
                 }
-                LocalStore::Manual => {}
+                LocalStore::Manual => {
+                    scan_steam(&roots.steam_roots, None, &cancellation, &mut found)?;
+                    for (_, path) in roots.gog_games.into_iter().take(ENTRY_LIMIT) {
+                        cancellation.check()?;
+                        found.add(path);
+                    }
+                    if let Some(root) = roots.epic_manifests {
+                        scan_epic(&root, None, &cancellation, &mut found)?;
+                    }
+                }
             }
             cancellation.check()?;
             Ok(found.paths)
@@ -668,6 +686,7 @@ mod tests {
                 blake3: blake3::hash(b"verified game").to_hex().to_string(),
                 role: CriticalFileRole::MainExecutable,
             }],
+            match_by_path_only: false,
         };
         let resolver = LocalLocatorResolver::new().with_inventory(inventory);
         let found = resolver
@@ -843,5 +862,40 @@ mod tests {
             .unwrap()
             .is_empty());
         fs::remove_dir(junction).unwrap();
+    }
+
+    #[tokio::test]
+    async fn manual_store_scans_steam_gog_and_epic_as_fallback_candidates() {
+        let directory = tempfile::tempdir().unwrap();
+        let steam = directory.path().join("Steam");
+        let steam_game = steam.join("steamapps/common/SteamGame");
+        fs::create_dir_all(&steam_game).unwrap();
+        let gog_game = directory.path().join("GogGame");
+        fs::create_dir(&gog_game).unwrap();
+        let epic_game = directory.path().join("EpicGame");
+        fs::create_dir(&epic_game).unwrap();
+        let manifests = directory.path().join("Manifests");
+        fs::create_dir(&manifests).unwrap();
+        fs::write(
+            manifests.join("epic.item"),
+            serde_json::json!({"AppName": "epic-id", "InstallLocation": epic_game}).to_string(),
+        )
+        .unwrap();
+
+        let inventory = WindowsStorefrontInventory::with_roots(StorefrontRoots {
+            epic_manifests: Some(manifests),
+            ..Default::default()
+        })
+        .with_registry(Arc::new(FixtureRegistry {
+            steam,
+            gog: gog_game.clone(),
+        }));
+        let candidates = inventory
+            .candidates(LocalStore::Manual, None, &Cancellation::default())
+            .await
+            .unwrap();
+        assert!(candidates.contains(&steam_game));
+        assert!(candidates.contains(&gog_game));
+        assert!(candidates.contains(&epic_game));
     }
 }

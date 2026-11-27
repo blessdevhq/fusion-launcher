@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -36,12 +36,14 @@ pub struct LocatedBase {
     pub root: PathBuf,
     pub volume_id: String,
     pub library_volume_id: String,
+    pub key_digests: BTreeMap<String, String>,
 }
 
 impl LocatedBase {
     pub fn layer_input(&self) -> LayerInput {
         LayerInput::LocalDirectory {
             root: self.root.clone(),
+            key_digests: self.key_digests.clone(),
         }
     }
 }
@@ -126,6 +128,7 @@ impl LocalLocatorResolver {
                 continue;
             }
             let keys = locator.key_files.clone();
+            let match_by_path_only = locator.match_by_path_only;
             let cancellation = cancel.clone();
             let library_volume = library_volume_id.clone();
             let abort = Cancellation::default();
@@ -133,6 +136,7 @@ impl LocalLocatorResolver {
             let result =
                 tokio::task::spawn_blocking(move || -> Result<LocatedBase, FusionError> {
                     let _root = fs_safety::guard(&candidate)?;
+                    let mut key_digests = BTreeMap::new();
                     for key in &keys {
                         cancellation.check()?;
                         abort.check()?;
@@ -153,22 +157,22 @@ impl LocalLocatorResolver {
                             }
                             hash.update(&buffer[..size]);
                         }
-                        if !hash
-                            .finalize()
-                            .to_hex()
-                            .as_str()
-                            .eq_ignore_ascii_case(&key.blake3)
-                        {
+                        let actual = hash.finalize().to_hex().to_string();
+                        if !match_by_path_only && !actual.eq_ignore_ascii_case(&key.blake3) {
                             return Err(FusionError::new(
                                 ErrorCode::LocalBaseModified,
                                 "The local installation's key-file digest changed.",
                             ));
+                        }
+                        if match_by_path_only {
+                            key_digests.insert(key.path.to_lowercase(), actual);
                         }
                     }
                     Ok(LocatedBase {
                         volume_id: fs_safety::file_identity(&candidate)?.volume.to_string(),
                         root: candidate,
                         library_volume_id: library_volume,
+                        key_digests,
                     })
                 })
                 .await

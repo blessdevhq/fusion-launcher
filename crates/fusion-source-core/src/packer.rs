@@ -119,6 +119,8 @@ pub struct PackerLayerRecipe {
     #[serde(default)]
     pub mount_path: String,
     #[serde(default)]
+    pub archive_subpath: Option<String>,
+    #[serde(default)]
     pub optional: bool,
     #[serde(default)]
     pub default_enabled: bool,
@@ -127,11 +129,22 @@ pub struct PackerLayerRecipe {
     #[serde(default)]
     pub local_locator: Option<PackerLocatorRecipe>,
     #[serde(default)]
+    pub user_provided: Option<PackerUserProvidedRecipe>,
+    #[serde(default)]
     pub dynamic_provider: Option<GithubReleaseProvider>,
     #[serde(default)]
     pub attestation: Option<PackerAttestationRecipe>,
     #[serde(default)]
     pub patch: Option<PackerPatchRecipe>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackerUserProvidedRecipe {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
+    #[serde(default)]
+    pub archive: ArchiveFormat,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -146,7 +159,7 @@ pub struct PackerPatchRecipe {
     pub output_reference: PathBuf,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PackerCriticalFile {
     pub path: String,
@@ -163,9 +176,11 @@ pub struct PackerLocatorRecipe {
     #[serde(default)]
     pub path_hints: Vec<String>,
     pub key_files: Vec<PackerCriticalFile>,
+    #[serde(default)]
+    pub match_by_path_only: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PackerAttestationRecipe {
     pub release_id: String,
@@ -203,7 +218,7 @@ impl From<SourceAttestedRelease> for DynamicAssetAttestation {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ArtifactInspectionOptions {
     pub archive: Option<ArchiveFormat>,
@@ -211,6 +226,7 @@ pub struct ArtifactInspectionOptions {
     pub critical_files: Vec<PackerCriticalFile>,
     pub auto_main_executable: bool,
     pub attestation: Option<PackerAttestationRecipe>,
+    pub archive_subpath: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -488,12 +504,33 @@ impl PackerEngine {
                             app_id: locator.app_id.clone(),
                             path_hints: locator.path_hints.clone(),
                             key_files: keys,
+                            match_by_path_only: locator.match_by_path_only,
                         },
                     };
                     report
                         .locator_files
                         .insert(format!("{}::{}", game.id, layer.id), files.clone());
                     inventories.insert((game.id.clone(), layer.id.clone()), files);
+                } else if let Some(user_provided) = &layer.user_provided {
+                    if layer.local_path.is_some()
+                        || layer.archive.is_some()
+                        || !layer.mirrors.is_empty()
+                        || layer.base_url.is_some()
+                        || layer.dynamic_provider.is_some()
+                        || layer.attestation.is_some()
+                        || layer.patch.is_some()
+                        || !layer.critical_files.is_empty()
+                        || layer.auto_main_executable
+                    {
+                        return Err(FusionError::new(
+                            ErrorCode::InvalidManifest,
+                            "A user_provided layer cannot also publish an artifact, patch, or provider.",
+                        ));
+                    }
+                    spec.source = LayerSource::UserProvided {
+                        instructions: user_provided.instructions.clone(),
+                        archive: user_provided.archive,
+                    };
                 } else {
                     let local = layer.local_path.as_ref().ok_or_else(|| {
                         FusionError::new(
@@ -543,6 +580,7 @@ impl PackerEngine {
                         },
                         auto_main_executable: spec.patch.is_none() && layer.auto_main_executable,
                         attestation: layer.attestation.clone(),
+                        archive_subpath: layer.archive_subpath.clone(),
                     };
                     let (inspection, object) =
                         inspect_with_cache(&cache, &staged, &options, layer.kind)?;
@@ -615,7 +653,11 @@ impl PackerEngine {
                         cas_digest: inspection.cas_digest,
                     });
                     pending.push(PendingFile::Copy(relative, staged));
-                    inventories.insert((game.id.clone(), layer.id.clone()), object.files);
+                    let scoped_files = filter_cas_files_by_subpath(
+                        &object.files,
+                        layer.archive_subpath.as_deref(),
+                    )?;
+                    inventories.insert((game.id.clone(), layer.id.clone()), scoped_files);
                 }
                 layers.push(spec);
             }
@@ -745,6 +787,7 @@ impl PackerEngine {
                             let options = ArtifactInspectionOptions {
                                 archive: Some(archive),
                                 raw_path: binding.raw_path.clone(),
+                                archive_subpath: layer.archive_subpath.clone(),
                                 ..Default::default()
                             };
                             let (_, object) = inspect_with_cache(
@@ -753,9 +796,13 @@ impl PackerEngine {
                                 &options,
                                 layer.kind,
                             )?;
+                            let scoped_files = filter_cas_files_by_subpath(
+                                &object.files,
+                                layer.archive_subpath.as_deref(),
+                            )?;
                             physical.insert(
                                 (canonical.id.clone(), binding.layer_id.clone()),
-                                object.files,
+                                scoped_files,
                             );
                         }
                     }
@@ -951,6 +998,7 @@ impl PackerEngine {
                             })
                             .collect()
                     },
+                    archive_subpath: layer.archive_subpath.clone(),
                     ..Default::default()
                 };
                 let (inspection, object) = inspect_with_cache(&cache, &path, &options, layer.kind)?;
@@ -1011,7 +1059,9 @@ impl PackerEngine {
                         "Dynamic runtime is missing its source attestation.",
                     ));
                 }
-                physical.insert((manifest.id.clone(), layer.id.clone()), object.files);
+                let scoped_files =
+                    filter_cas_files_by_subpath(&object.files, layer.archive_subpath.as_deref())?;
+                physical.insert((manifest.id.clone(), layer.id.clone()), scoped_files);
                 report.artifacts_verified += 1;
             }
             for layer in manifest.layers.values() {
@@ -1054,6 +1104,7 @@ fn layer_spec(recipe: &PackerLayerRecipe) -> LayerSpec {
         transport_digest: None,
         size_bytes: None,
         mount_path: recipe.mount_path.clone(),
+        archive_subpath: recipe.archive_subpath.clone(),
         optional: recipe.optional,
         default_enabled: recipe.default_enabled,
         writable_copy_paths: recipe.writable_copy_paths.clone(),
@@ -1236,6 +1287,7 @@ fn inspect_with_cache(
         transport_digest: Some(transport_digest.clone()),
         size_bytes: Some(size_bytes),
         mount_path: String::new(),
+        archive_subpath: None,
         optional: false,
         default_enabled: false,
         writable_copy_paths: Vec::new(),
@@ -1251,8 +1303,10 @@ fn inspect_with_cache(
         raw_path.as_deref(),
         None,
     )?)?;
+    let scoped_files =
+        filter_cas_files_by_subpath(&object.files, options.archive_subpath.as_deref())?;
     let critical_files = critical_specs(
-        &object.files,
+        &scoped_files,
         &options.critical_files,
         options.auto_main_executable,
     )?;
@@ -1290,6 +1344,35 @@ fn inspect_with_cache(
         },
         object,
     ))
+}
+
+pub(crate) fn filter_cas_files_by_subpath(
+    files: &[CasFile],
+    subpath: Option<&str>,
+) -> Result<Vec<CasFile>, FusionError> {
+    let Some(subpath) = subpath.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(files.to_vec());
+    };
+    let filtered: Vec<CasFile> = files
+        .iter()
+        .filter_map(|file| {
+            super::evolution::strip_archive_subpath(&file.path, Some(subpath)).map(|stripped| {
+                CasFile {
+                    path: stripped.to_owned(),
+                    blake3: file.blake3.clone(),
+                    size: file.size,
+                }
+            })
+        })
+        .collect();
+    if filtered.is_empty() {
+        return Err(FusionError::new(
+            ErrorCode::InvalidManifest,
+            "Archive subpath matched no files.",
+        )
+        .with_detail("archiveSubpath", subpath));
+    }
+    Ok(filtered)
 }
 
 fn critical_specs(
@@ -1552,6 +1635,9 @@ fn validate_recipe_names(recipe: &PackerRecipe) -> Result<(), FusionError> {
             if !layer.mount_path.is_empty() {
                 fs_safety::validate_relative_path(&layer.mount_path)?;
             }
+            if let Some(subpath) = &layer.archive_subpath {
+                fs_safety::validate_relative_path(subpath)?;
+            }
         }
     }
     Ok(())
@@ -1592,15 +1678,25 @@ fn validate_layer_inventory(
                     .map(|file| file.blake3.as_str())
             } else {
                 match &base.source {
-                    LayerSource::LocalLocator { locator } => locator
-                        .key_files
-                        .iter()
-                        .chain(&base.critical_files)
-                        .find(|file| {
-                            mounted_path(&base.mount_path, &file.path)
-                                .eq_ignore_ascii_case(&patch.input_path)
-                        })
-                        .map(|file| file.blake3.as_str()),
+                    LayerSource::LocalLocator { locator } => {
+                        if locator.match_by_path_only {
+                            return Err(FusionError::new(
+                                ErrorCode::InvalidManifest,
+                                "Binary patch layers require strict key-file digest matching on the base locator.",
+                            )
+                            .with_detail("layerId", id)
+                            .with_detail("baseLayer", &patch.base_layer));
+                        }
+                        locator
+                            .key_files
+                            .iter()
+                            .chain(&base.critical_files)
+                            .find(|file| {
+                                mounted_path(&base.mount_path, &file.path)
+                                    .eq_ignore_ascii_case(&patch.input_path)
+                            })
+                            .map(|file| file.blake3.as_str())
+                    }
                     _ => None,
                 }
             };
