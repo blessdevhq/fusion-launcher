@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowRight, Bell, CheckCircle2, Download, Loader2, RefreshCcw, Search, Settings, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Bell, CheckCircle2, Download, Loader2, RefreshCcw, Search, Settings, X } from 'lucide-react';
 import { useI18n } from '@/components/I18nProvider';
 import { GameArt } from '@/components/shell/GamePoster';
 import { displayProductText } from '@/lib/brandText';
-import { searchAndSortLibraryItems, type GameLibraryItem } from '@/lib/libraryStatus';
+import { libraryPlatformLabel, selectUnifiedLibraryItems, type UnifiedLibraryItem } from '@/lib/unifiedLibrary';
 import type { ActivityEvent } from '@/stores/launcherStore';
+import type { FusionCatalogEntry } from '@/types/fusionSource';
 import type { UpdatePanelPhase, UpdatePanelState } from './types';
 import { ActivityIcon } from './shared';
 import { displayActivityTitle, formatEventTime, updateNotificationText } from './utils';
@@ -12,7 +13,6 @@ import { displayActivityTitle, formatEventTime, updateNotificationText } from '.
 export function TopChrome({
   onRefresh,
   onOpenSettings,
-  onOpenPortingStudio,
   onFocus,
   refreshing,
   notificationsOpen,
@@ -24,12 +24,11 @@ export function TopChrome({
   onInstallAppUpdate,
   onOpenActivityEvent,
   games,
-  onSelectGame,
+  onSelectFusionGame,
   onNavigateToLibrary
 }: {
   onRefresh: () => void;
   onOpenSettings: () => void;
-  onOpenPortingStudio?: () => void;
   onFocus: (focusId: string) => void;
   refreshing: boolean;
   notificationsOpen: boolean;
@@ -40,8 +39,8 @@ export function TopChrome({
   onCheckAppUpdate: () => Promise<void>;
   onInstallAppUpdate: () => Promise<void>;
   onOpenActivityEvent: (event: ActivityEvent) => void;
-  games?: GameLibraryItem[];
-  onSelectGame?: (gameId: string) => void;
+  games?: UnifiedLibraryItem[];
+  onSelectFusionGame?: (game: FusionCatalogEntry) => void;
   onNavigateToLibrary?: (query?: string) => void;
 }) {
   const [searchValue, setSearchValue] = useState('');
@@ -53,7 +52,7 @@ export function TopChrome({
 
   const matchingGames = useMemo(() => {
     if (!searchValue.trim() || !games) return [];
-    return searchAndSortLibraryItems(games, 'all', searchValue, 'title');
+    return selectUnifiedLibraryItems(games, 'all', searchValue, 'title');
   }, [games, searchValue]);
 
   useEffect(() => {
@@ -147,34 +146,46 @@ export function TopChrome({
             ) : (
               <>
                 <div className="rh-search-popover-list">
-                  {matchingGames.slice(0, 6).map((item) => (
-                    <button
-                      key={item.game.id}
-                      type="button"
-                      data-testid={`global-search-item-${item.game.id}`}
-                      className="rh-search-popover-item"
-                      onClick={() => {
-                        setSearchFocused(false);
-                        onSelectGame?.(item.game.id);
-                      }}
-                    >
-                      <div className="h-9 w-7 shrink-0 overflow-hidden rounded bg-black/40">
-                        <GameArt game={item.game} className="h-full w-full object-cover" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm font-semibold text-white">
-                          {displayProductText(item.game.title)}
+                  {matchingGames.slice(0, 6).map((item) => {
+                    const artGame = {
+                      id: item.key,
+                      title: item.title,
+                      platform: item.platform ?? '',
+                      coverImageUrl: item.game.coverUrl ?? undefined
+                    };
+                    const testId = `global-search-item-fusion-${item.game.gameId}`;
+                    const platformText = libraryPlatformLabel(item.platform) || item.platform || 'PC';
+                    const statusText = t.statusLabels[item.statusLabel as keyof typeof t.statusLabels] ?? item.statusLabel;
+
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        data-testid={testId}
+                        className="rh-search-popover-item"
+                        onClick={() => {
+                          setSearchFocused(false);
+                          onSelectFusionGame?.(item.game);
+                        }}
+                      >
+                        <div className="h-9 w-7 shrink-0 overflow-hidden rounded bg-black/40">
+                          <GameArt game={artGame} className="h-full w-full object-cover" />
                         </div>
-                        <div className="flex items-center gap-2 text-xs text-white/50">
-                          <span className="uppercase tracking-wider">{item.game.platform}</span>
-                          <span>•</span>
-                          <span className={`rh-card-status-${item.statusTone}`}>
-                            {item.statusLabel}
-                          </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm font-semibold text-white">
+                            {displayProductText(item.title)}
+                          </div>
+                          <div className="flex items-center gap-2 text-xs text-white/50">
+                            <span className="uppercase tracking-wider">{platformText}</span>
+                            <span>•</span>
+                            <span className={`rh-card-status-${item.statusTone}`}>
+                              {statusText}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                    </button>
-                  ))}
+                      </button>
+                    );
+                  })}
                 </div>
                 {onNavigateToLibrary && (
                   <div className="rh-search-popover-footer">
@@ -198,20 +209,6 @@ export function TopChrome({
         )}
       </div>
       <div ref={actionsRef} className="rh-topbar-actions">
-        {onOpenPortingStudio && (
-          <button
-            data-testid="top-port-game"
-            data-focus-id="top:port-game"
-            data-focus-zone="topbar"
-            onFocus={() => onFocus('top:port-game')}
-            onClick={onOpenPortingStudio}
-            className="flex items-center gap-1.5 rounded-lg border border-fusion-accent/40 bg-fusion-accent/15 px-3 py-1.5 text-xs font-bold text-fusion-accent hover:bg-fusion-accent/25 hover:border-fusion-accent/60 transition shadow-sm mr-1"
-            title={t.portingStudio.triggerButtonTooltip}
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">{t.portingStudio.triggerButton}</span>
-          </button>
-        )}
         <button
           data-focus-id="top:refresh"
           data-focus-zone="topbar"

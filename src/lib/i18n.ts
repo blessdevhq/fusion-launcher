@@ -1,4 +1,4 @@
-import type { UpdateCheckError } from '@/types/repository';
+import type { UpdateCheckError } from '@/types/app';
 
 export const LOCALES = ['en', 'ru'] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -16,7 +16,7 @@ export function normalizeLocale(value: unknown): Locale {
 export const en = {
   language: {
     label: 'Language',
-    description: 'Choose the interface language. Catalog text stays as the source provides it.',
+    description: 'Choose the interface language. Source catalog text stays as the publisher provides it.',
     options: {
       en: 'English',
       ru: 'Русский'
@@ -45,70 +45,51 @@ export const en = {
     select: 'Select',
     version: 'Version',
     hash: 'Hash',
-    team: 'Team',
+    team: 'Publisher',
     license: 'License',
-    games: 'Games',
-    systemFiles: 'System files',
+    packages: 'Packages',
     sources: 'Sources',
     updated: 'Updated',
-    published: 'Published',
-    peers: 'peers',
-    share: 'Share',
-    filesPreserved: (paths: string[]) => `Some files were preserved because safe deletion could not be confirmed: ${paths.join('; ')}`
+    published: 'Published'
   },
   brand: {
-    tagline: 'Retro game libraries. One Windows launcher.',
-    demoCopy: 'Connect sources to install and launch allowed content. Fusion Launcher ships only first-party demo content.'
+    tagline: 'Layered builds, modpacks & ports. One open Windows launcher.',
+    demoCopy: 'Connect open Fusion Sources to install layered packages and run verified builds locally.'
   },
   actions: {
     Play: 'Play',
+    Launch: 'Launch',
     Retry: 'Retry',
     Resume: 'Resume',
     Details: 'Details',
-    Import: 'Import',
-    'Re-download': 'Re-download',
-    'Fix Requirements': 'Fix requirements',
     Install: 'Install'
   },
   statusLabels: {
     'Ready to Play': 'Ready to play',
-    'Game File Issue': 'Game file issue',
-    'Missing Requirements': 'Missing requirements',
-    'Download Error': 'Download error',
+    'Update Available': 'Update available',
+    'Missing Requirements': 'Needs setup',
+    'Download Error': 'Operation error',
     Interrupted: 'Interrupted',
     Paused: 'Paused',
-    'Resolving Magnet': 'Resolving magnet',
     Cancelling: 'Cancelling',
-    Downloading: 'Downloading',
+    Downloading: 'Installing',
+    Installing: 'Installing',
     Installed: 'Installed',
     Cancelled: 'Cancelled',
-    'Not Installed': 'Not installed'
+    'Not Installed': 'Not installed',
+    TrustRequired: 'Trust required',
+    Ready: 'Ready'
   },
   shortStatusLabels: {
     'Missing Requirements': 'Set up',
     'Ready to Play': 'Ready',
     'Not Installed': 'New',
-    'Resolving Magnet': 'Resolving'
-  },
-  sourceTrust: {
-    official: 'Official source',
-    community: 'Community source',
-    unknown: 'User source',
-    confirmTitle: 'Connect user source?',
-    confirmBody: 'Fusion Launcher has not verified this source. Connect it only if you trust the author and have the right to use the listed files.',
-    unknownPrompt: (name: string, url: string, catalogCount: number, systemFileCount: number) => [
-      'Connect user source?',
-      '',
-      name,
-      url,
-      `${catalogCount} games, ${systemFileCount} system files.`,
-      '',
-      'Fusion Launcher has not verified this source. Connect it only if you trust the author and have the right to use the listed files.'
-    ].join('\n')
+    TrustRequired: 'Trust',
+    Ready: 'Ready'
   },
   settings: {
     title: 'Settings',
-    description: 'Emulators, sources, storage, launcher health, and updates.',
+    description: 'Sources, CAS storage, diagnostics, and Windows updates.',
     unsaved: 'Unsaved',
     unsavedBadge: 'Unsaved',
     footerDirty: 'Changes are local until you save.',
@@ -116,18 +97,15 @@ export const en = {
     closeTitle: 'Close settings',
     sections: {
       general: 'General',
-      emulators: 'Emulators',
-      metadata: 'Metadata',
       sources: 'Sources',
       storage: 'Storage',
       diagnostics: 'Diagnostics',
       updates: 'Updates'
     },
     readiness: {
-      title: 'Readiness',
-      configured: 'Configured',
-      ready: 'Ready',
+      title: 'Overview',
       sources: 'Sources',
+      packages: 'Packages',
       unsaved: 'Unsaved'
     },
     statusChip: {
@@ -136,146 +114,65 @@ export const en = {
       notSet: 'Not set',
       unsaved: 'Unsaved',
       saved: 'Saved',
-      removeOnSave: 'Remove on save',
-      fileMoved: 'File moved',
       invalid: 'Invalid'
-    },
-    emulatorDraft: {
-      removeOnSave: {
-        label: 'Remove on save',
-        detail: 'This platform path will be cleared when changes are saved.'
-      },
-      notSet: {
-        label: 'Not set',
-        detail: 'Select an executable before launching this platform.'
-      },
-      unsaved: {
-        label: 'Unsaved',
-        detail: 'Selected locally. Save changes to validate and persist it.'
-      },
-      ready: {
-        label: 'Ready',
-        detail: 'Executable is saved and available.'
-      },
-      fileMoved: {
-        label: 'File moved',
-        detail: 'The saved executable can no longer be found.'
-      },
-      invalid: {
-        label: 'Invalid',
-        detail: 'The saved executable failed validation.'
-      },
-      saved: {
-        label: 'Saved',
-        detail: 'Executable path is saved.'
-      }
     },
     messages: {
       loadDetailsError: (error: unknown) => `Failed to load settings details: ${error}`,
-      nativeFilePickerUnavailable: 'Native file browsing is available in the Tauri desktop build. In preview, paste the path manually.',
-      browseError: (error: unknown) => `Failed to open file picker: ${error}`,
-      saveSuccess: 'Settings saved. Emulator readiness has been updated.',
+      saveSuccess: 'Settings saved.',
       saveError: (error: unknown) => `Failed to save settings: ${error}`
     },
     general: {
-      configured: 'Configured',
       sources: 'Sources',
-      downloads: 'Downloads',
-      ready: 'Ready',
+      packages: 'Packages',
+      downloads: 'Operations',
       health: 'Health',
       update: 'Update',
       launcherSetup: 'Launcher setup',
-      copy: 'Everything important is in one window: emulator paths, sources, storage, diagnostics, and updates.',
-      dirty: 'There are unsaved changes. Save them to update launch readiness.',
+      copy: 'Manage Fusion Source endpoints, CAS library paths, runtime health diagnostics, and Windows updates in one window.',
+      dirty: 'There are unsaved changes. Save them to apply storage or language updates.',
       synced: (mode: string) => `Settings are synced. Mode: ${mode}.`
     },
-    emulators: {
-      title: 'Emulator manager',
-      copy: 'Download supported portable emulators, select manual ones, and remove launcher-managed installs from one place.',
-      active: (platform: string) => `Active: ${platform}`,
-      expectedFile: (file: string) => `Expected file: ${file}`,
-      pathSr: (platform: string) => `Emulator path for ${platform}`,
-      pathPlaceholder: 'Path to .exe',
-      chooseExecutable: (platform: string) => `Choose ${platform} executable`,
-      pickerTitle: (platform: string) => `Choose emulator for ${platform}`,
-      windowsExecutable: 'Windows executable',
-      downloadableDetail: (name: string) => `Download and manage ${name} inside Fusion Launcher's app data.`,
-      manualDetail: (name: string) => `${name} must be selected from an emulator you already installed.`,
-      openFolder: 'Open folder',
-      installSuccess: (name: string) => `${name} is ready.`,
-      installError: (name: string, error: unknown) => `Failed to download ${name}: ${error}`,
-      selectSuccess: (name: string) => `${name} path saved.`,
-      selectError: (name: string, error: unknown) => `Failed to select ${name}: ${error}`,
-      removeSuccess: (name: string) => `${name} removed from Fusion Launcher.`,
-      removeError: (name: string, error: unknown) => `Failed to remove ${name}: ${error}`,
-      openFolderError: (name: string, error: unknown) => `Failed to open ${name} folder: ${error}`,
-      removeManagedConfirm: (name: string, platform: string) => `Remove ${name} for ${platform}? Fusion Launcher will delete only its managed app-data folder.`,
-      forgetManualConfirm: (name: string, platform: string) => `Forget the selected ${name} path for ${platform}? User files will stay on disk.`
-    },
     sourcesPanel: {
-      title: 'Community and personal sources',
-      copy: 'Connect a community URL or import a local JSON file. Unknown sources should be checked before connecting.',
-      addTitle: 'Add a source',
-      addCopy: 'Paste a source URL or JSON — a community/personal repository or a game manifest. The format is detected automatically; nothing is downloaded, games just appear in your library.',
+      title: 'Fusion Sources (v1.0)',
+      copy: 'Connect an HTTPS Fusion Source index URL or add a local release directory. Ed25519 signatures and BLAKE3 digests are verified locally.',
+      addTitle: 'Add a Fusion Source',
+      addCopy: 'Paste a Fusion Source HTTPS URL or choose a local release folder. Nothing heavy installs until you open a package and provide required base files.',
+      placeholder: 'https://example.com/index.json',
       addButton: 'Add source',
       adding: 'Adding source...',
-      added: 'Source added. Its games are now in your library.',
-      template: 'Template',
-      templateTitle: 'Fill in template source URL',
-      importJsonTitle: 'Import source JSON',
+      added: 'Source connected. Packages are now in your library.',
       connected: 'Connected sources',
-      busy: 'Working...',
-      empty: 'No community sources connected yet.',
-      executableAssets: 'Source contains executable files',
-      unknownSource: 'User source: check the team and file rights before connecting.',
-      executableRequiresTrust: 'Executable files require a trusted source',
-      manifest: {
-        title: 'Install from manifest',
-        copy: 'Paste a manifest URL or the JSON itself. Load it, choose a game, then install everything the manifest provides.',
-        placeholder: 'https://example.com/manifest.json or paste JSON',
-        load: 'Load',
-        gamesTitle: 'Games in manifest',
-        empty: 'This manifest has no games.',
-        emulatorIncluded: 'Emulator included',
-        install: 'Install',
-        installing: 'Installing...',
-        installed: 'Installed',
-        needsAttention: 'Needs attention',
-        addSource: 'Add source',
-        addingSource: 'Adding source...',
-        sourceAdded: 'Source added. Its games are now in your library — install any of them whenever you want.'
-      }
+      empty: 'No Fusion Sources connected yet.'
     },
     storage: {
-      title: 'Storage',
-      copy: 'Choose the library folder for emulators, games, and system files, and inspect local desktop-build paths.',
-      downloadFolder: 'Downloads folder',
+      title: 'CAS & Workspace Storage',
+      copy: 'Choose the root library folder for the immutable BLAKE3 Content-Addressed Store, isolated workspaces, and persistent save snapshots.',
       libraryFolder: 'Library folder',
+      casObjects: 'CAS objects (.fusion-source/cas)',
+      workspaces: 'Workspaces (.fusion-source/workspaces)',
+      persistence: 'Saves & user data (.fusion-source/persistence)',
       browse: 'Browse',
       appData: 'App data',
       logs: 'Logs'
     },
     diagnostics: {
       title: 'Diagnostics',
-      copy: 'Check launch profiles, system files, sources, and downloader state.',
+      copy: 'Check connected Fusion Sources, installed package workspaces, and CAS storage health.',
       run: 'Run',
       copyReport: 'Copy report',
       openLogs: 'Open logs',
-      profilesLoading: 'Platform profiles are loading.',
-      notRun: 'Diagnostics have not run yet.',
+      notRun: 'Run diagnostics to inspect connected sources, installed workspaces, and CAS storage.',
       groups: {
-        emulators: 'Emulators',
-        launchProfiles: 'Launch profiles',
-        systemFiles: 'System files',
-        gameFiles: 'Game files',
-        sources: 'Sources'
+        sources: 'Sources',
+        installations: 'Installed packages',
+        storage: 'CAS & Storage'
       }
     },
     updates: {
       title: 'Updates',
-      copy: 'Check updates for the Windows MVP build through GitHub Releases.',
+      copy: 'Check updates for Fusion Launcher on Windows through GitHub Releases.',
       panelTitle: 'Update check',
-      panelCopy: 'Windows MVP build updates through GitHub Releases.',
+      panelCopy: 'Signed Windows public beta updates through GitHub Releases.',
       checkIdle: 'Check for updates when convenient.',
       checking: 'Checking GitHub Releases...',
       installing: 'Downloading and installing the update...',
@@ -308,33 +205,25 @@ export const en = {
     emptyHealth: 'No records yet.'
   },
   dashboard: {
-    dropzone: {
-      title: 'Drop file to install or import',
-      description: 'System files (prod.keys, PS3 firmware, BIOS), games (.nsp, .iso, .zip), or sources (.json)',
-      processing: 'Analyzing and installing file...',
-      installedSystem: (label: string) => `Installed system component: ${label}`,
-      installedGame: (title: string) => `Imported game: ${title}`,
-      gamePayloadNotice: (fileName: string) => `Game file detected: ${fileName}. Open game in Library to link it.`,
-      sourceConnected: (name: string) => `Source connected: ${name}`
-    },
     filters: {
-      all: 'All games',
+      all: 'All packages',
+      ready: 'Ready to launch',
       installed: 'Installed',
-      downloading: 'Downloading',
+      downloading: 'Active ops',
       missing: 'Needs setup'
     },
     sorts: {
       title: 'By title',
       status: 'By status',
-      platform: 'By platform',
-      repository: 'By source'
+      platform: 'By target',
+      source: 'By source'
     },
     topbar: {
-      searchAria: 'Search games and collections',
-      searchPlaceholder: 'Search games, collections, friends...',
+      searchAria: 'Search builds, modpacks, and packages',
+      searchPlaceholder: 'Search builds, mods, packages...',
       clearSearch: 'Clear search',
       searchResults: 'Search results',
-      searchNoResults: 'No games found',
+      searchNoResults: 'No packages found',
       searchViewAll: (count: number) => `View all ${count} results in library`,
       refreshTitle: 'Refresh',
       settingsTitle: 'Open settings',
@@ -352,75 +241,49 @@ export const en = {
       }
     },
     messages: {
-      settingsLoadError: (error: unknown) => `Failed to load settings: ${error}`,
-      sourceUrlRequired: 'Enter a source URL.',
       sourceChecked: 'Source checked',
       sourceConnected: 'Source connected',
-      localJsonDesktopOnly: 'Local JSON import is available in the desktop build.',
-      selectSourceJson: 'Select Fusion Launcher source JSON',
-      repositoryJson: 'Repository JSON',
       diagnosticsCopied: 'Diagnostics copied',
-      downloadCompleted: 'Download completed',
-      installComplete: 'Install complete',
-      installNeedsAttention: 'Install needs attention',
-      installNeedsAttentionDetail: 'Install needs attention.',
-      launchSent: 'Launch sent'
+      downloadCompleted: 'Install completed',
+      launchSent: 'Launch started'
     },
     rails: {
-      continuePlaying: 'Continue playing',
       exploreLibrary: 'Explore library',
-      downloads: 'Downloads',
+      downloads: 'Operations',
       needsSetup: 'Needs setup',
       recentlyAdded: 'Recently added'
     },
     library: {
       eyebrow: 'Library',
-      title: 'All your games',
+      title: 'All packages',
       description: (visible: number, total: number) => `${visible} visible / ${total} total`,
       searchPlaceholder: 'Search library',
       clearSearch: 'Clear search',
       sortAria: 'Library sort',
-      empty: 'No games match the selected filters.'
+      empty: 'No packages match the selected filters.'
     },
     downloads: {
-      eyebrow: 'Downloads',
-      title: 'Download center',
-      activeDescription: (count: number) => `Active download in progress / ${count} records`,
-      idleDescription: (count: number) => `Queue ready / ${count} records`,
+      eyebrow: 'Operations',
+      title: 'Operations center',
+      activeDescription: (count: number) => `Active install or restore / ${count} operations`,
+      idleDescription: (count: number) => `Queue ready / ${count} operations`,
       active: 'Active',
-      paused: 'Paused',
+      paused: 'Cancelled',
       errors: 'Errors',
-      downloaded: 'Downloaded',
-      empty: 'No downloads yet. Start an install from Home or Library.',
-      pause: 'Pause',
-      resume: 'Resume',
-      retry: 'Retry',
-      play: 'Play',
-      cancel: 'Cancel',
-      openFolder: 'Open folder',
-      deleteFiles: 'Delete files',
-      deleteConfirm: (title: string) => `Delete downloaded files for ${title}?`,
-      statusHints: {
-        queued: 'In download queue.',
-        interrupted: 'Restored after restart. Resume to continue.',
-        paused: 'Paused state is persisted.',
-        resolving: 'Resolving magnet metadata.',
-        cancelling: 'Cancelling and cleaning partial files.',
-        cancelled: 'Cancelled session retained for diagnostics.',
-        error: 'Retry from the persisted download state.'
-      }
+      downloaded: 'Processed',
+      empty: 'No active or recent operations. Open any package in Library to install or restore saves.'
     }
   },
   shell: {
     nav: {
       home: 'Home',
       library: 'Library',
-      downloads: 'Downloads',
+      downloads: 'Operations',
       settings: 'Settings'
     },
     stats: {
       sources: 'Sources',
-      activeDownloads: 'Active downloads'
+      activeDownloads: 'Active operations'
     },
     hints: {
       select: 'Select',
@@ -434,410 +297,76 @@ export const en = {
     },
     hero: {
       emptyTitle: 'Library is empty',
-      emptyCopy: 'Open settings or install a game from a manifest.',
+      emptyCopy: 'Open Settings to connect a Fusion Source URL or local release folder.',
       openSettings: 'Open settings',
       status: 'Status',
       source: 'Source',
       progress: 'Progress',
-      mvpDemo: 'MVP Demo',
       detailsTitle: 'Details'
     },
     collections: {
       title: 'Collections',
-      all: 'All games',
-      ready: 'Ready to play',
-      downloads: 'Downloads',
+      all: 'All packages',
+      ready: 'Ready to launch',
+      downloads: 'Operations',
       missing: 'Needs setup',
-      count: (count: number) => `${count} games`
+      count: (count: number) => `${count} ${count === 1 ? 'package' : 'packages'}`
     }
   },
   onboarding: {
-    messages: {
-      builtInDemoMissing: 'Installed manifest game was not found after setup.',
-      playableReady: 'Game is ready to launch.',
-      noPlayableDemo: 'No ready game is connected yet.',
-      launched: (title: string) => `Launched ${title}.`,
-      localJsonDesktopOnly: 'Local JSON import is available in the desktop build.',
-      fileBrowseDesktopOnly: 'File browsing is available in the desktop build. Paste a path for preview.',
-      browseError: (error: unknown) => `Failed to browse for emulator: ${error}`
-    },
     firstRun: 'First run',
-    title: 'Set up Fusion Launcher before you play',
-    copy: 'Connect a source or manifest, then set up a matching emulator. Proprietary game and system files are not bundled.',
+    title: 'Connect your first Fusion Source',
+    copy: 'Fusion Launcher manages layered builds, modpacks, and ports via the open Fusion Source v1.0 standard. No commercial assets are bundled.',
     stepperLabel: 'First run setup steps',
     continue: 'Continue',
     steps: {
       welcome: 'Welcome',
-      source: 'Manifest',
-      metadata: 'Metadata',
-      emulator: 'Emulator',
+      source: 'Source',
       ready: 'Ready'
     },
     stepDetails: {
-      welcome: 'Language and setup overview',
-      source: 'Load and install from a manifest',
-      metadata: 'Choose how game metadata is filled',
-      emulator: 'Install or select one matching emulator',
-      ready: 'Check readiness and open launcher'
+      welcome: 'Language and architecture overview',
+      source: 'Connect an HTTPS URL or local release',
+      ready: 'Verify catalog and enter launcher'
     },
     welcome: {
-      title: 'Start with the basics',
-      copy: 'Fusion Launcher first installs a game from a manifest, then chooses how metadata fills game cards, then sets up a matching emulator for launch.'
+      title: 'Non-destructive layered installs on Windows',
+      copy: 'Choose your language first. Next, connect a Fusion Source URL or local folder — your existing base files stay untouched while CAS workspaces and saves stay isolated.'
     },
     sourceStep: {
-      title: 'Install from a manifest',
-      copy: 'Paste a manifest URL or JSON, load it, then install one game. The manifest can describe allowed game files and optional emulator setup.',
-      demoCopy: 'The manifest is the only first-run source path.',
-      useDemo: 'Use manifest',
-      connected: (count: number) => `Manifest installed / ${count} games found`,
-      notConnected: 'Install a game from a manifest before configuring emulators.'
-    },
-    metadataStep: {
-      title: 'Choose metadata strategy',
-      copy: 'Metadata controls titles, descriptions, covers, genres, and artwork. Pick the default now; you can still change details later.',
-      sourcesTitle: 'Where metadata can come from',
-      sources: [
-        {
-          title: 'Manifest JSON',
-          copy: 'The installed manifest can include titles, descriptions, images, genres, and launch hints.'
-        },
-        {
-          title: 'ScreenScraper',
-          copy: 'Optional account lookup for game metadata and covers after imports.'
-        },
-        {
-          title: 'SteamGridDB',
-          copy: 'Optional artwork provider for heroes, logos, and grid images.'
-        },
-        {
-          title: 'Manual edits',
-          copy: 'Each library entry can be adjusted later from its details screen.'
-        }
-      ],
-      strategyTitle: 'What should Fusion Launcher use first?',
-      strategies: {
-        source: {
-          title: 'Use manifest metadata',
-          copy: 'Recommended for the first run. Use the manifest catalog now and improve games later if needed.',
-          badge: 'Recommended'
-        },
-        screenscraper: {
-          title: 'Connect metadata services',
-          copy: 'Save ScreenScraper or SteamGridDB credentials now. Empty fields are allowed and can be filled later.',
-          badge: 'Optional'
-        },
-        manual: {
-          title: 'I will edit metadata manually',
-          copy: 'Continue without services and fill missing metadata from each game details screen.',
-          badge: null
-        }
-      },
-      credentialsTitle: 'Optional service credentials',
-      credentialsCopy: 'ScreenScraper improves game metadata. SteamGridDB improves artwork. Credentials stay local.',
-      optional: 'Optional',
-      ssid: 'ScreenScraper SSID',
-      password: 'ScreenScraper password',
-      region: 'Region',
-      regions: {
-        auto: 'Auto',
-        eu: 'Europe',
-        us: 'United States',
-        jp: 'Japan'
-      },
-      steamgriddbKey: 'SteamGridDB API key',
-      steamgriddbPlaceholder: 'Leave blank to use later',
-      save: 'Save metadata choice'
-    },
-    emulatorStep: {
-      title: 'Set up a matching emulator',
-      copy: 'Only one ready emulator is required to enter the launcher. Other platforms can be configured later from Settings.',
-      needsSource: 'Install a manifest game first so Fusion Launcher can show only the emulator profiles your library needs.',
-      noCatalog: 'The manifest was installed, but the catalog is empty.',
-      noProfiles: 'No supported setup profile was found for this catalog.',
-      autoDetail: (name: string) => `${name} can be installed automatically for this platform.`,
-      manualDetail: (name: string) => `${name} requires selecting an executable you already have installed.`,
-      install: (name: string) => `Install ${name}`
+      title: 'Connect a Fusion Source',
+      copy: 'Paste a Fusion Source HTTPS URL or browse to a local release directory containing an index.json.',
+      connected: (count: number) => `Source connected · ${count} packages found`,
+      notConnected: 'Connect a Fusion Source before continuing.'
     },
     readyStep: {
       title: 'Launcher is ready',
-      copy: 'The required setup is complete. Storage, diagnostics, metadata services, and extra emulators stay available in Settings.',
+      copy: 'Your first Fusion Source is connected. CAS storage, diagnostics, updates, and additional sources remain available in Settings.',
       catalog: 'Catalog',
-      sourceReady: 'A manifest game is installed.',
-      catalogReady: 'Manifest games are available in the catalog.',
-      catalogMissing: 'The installed manifest has no catalog entries.',
-      metadataReady: 'Metadata strategy is selected.',
-      metadataMissing: 'Choose how Fusion Launcher should fill metadata.',
-      emulatorReady: 'At least one matching emulator is ready.',
-      emulatorMissing: 'Set up one emulator for a platform in the catalog.',
-      demoOptional: 'Optional: open game details to finish any remaining imports.',
-      fixSource: 'Fix manifest',
-      fixMetadata: 'Fix metadata',
-      fixEmulator: 'Fix emulator',
+      sourceReady: 'Fusion Source index is connected.',
+      catalogReady: 'Catalog packages are ready to browse.',
+      catalogMissing: 'The connected source currently lists zero packages.',
+      fixSource: 'Back to Source',
       openLauncher: 'Open launcher'
     },
-    builtInDemo: 'Manifest install',
-    withMesen: (version: string) => `with Mesen2 ${version}`,
-    play: 'Play',
-    setupDemo: 'Set up manifest',
     setup: {
-      source: 'Manifest',
-      sourceDetail: 'Manifest game installed',
-      metadata: 'Metadata',
-      metadataDetail: 'Metadata and artwork strategy selected',
-      emulator: 'Emulator',
-      emulatorDetail: 'Mesen2 auto setup',
-      demoRom: 'Game file',
-      demoRomDetail: 'Manifest game file',
-      ready: 'Ready',
-      readyDetail: 'After setup, launch should complete without errors'
-    },
-    sourceCard: {
-      title: 'Manifest',
-      copy: 'Paste a manifest URL or JSON.',
-      sourceUrl: 'Manifest URL',
-      jsonFile: 'JSON file'
-    },
-    manualTools: 'Manual emulator and manifest tools',
-    manualEmulator: 'Manual emulator setup',
-    expected: (file: string) => `Expected: ${file}`,
-    saveEmulator: 'Save emulator',
-    demoTools: 'Manifest tools',
-    builtInDemoButton: 'Manifest',
-    checkDemo: 'Check manifest',
-    downloadDemo: 'Install game',
-    preview: {
-      games: (count: number) => `${count} games`,
-      systemFiles: (count: number) => `${count} system files`,
-      version: (version: string) => `Version ${version}`,
-      executableAssets: 'Contains executable assets',
-      verifyUnknown: 'Verify this user source before connecting.'
+      source: 'Source'
     }
-  },
-  gameDetails: {
-    downloadTitles: {
-      queued: 'Queued',
-      resolving: 'Resolving metadata',
-      downloading: 'Downloading',
-      paused: 'Paused',
-      interrupted: 'Interrupted',
-      completed: 'Downloaded',
-      cancelling: 'Cancelling',
-      cancelled: 'Cancelled',
-      error: 'Download error',
-      checking: 'Checking download',
-      idle: 'Download'
-    },
-    messages: {
-      resolveDownloadFolderFailed: (error: unknown) => `Failed to resolve download folder: ${error}`,
-      importLocalGame: 'Import the local game file from the setup panel.',
-      noAutomaticSource: 'This game has no automatic download source.',
-      installComplete: 'Install complete. You can play.',
-      installNeedsAttention: 'Install needs attention.',
-      importFailed: (code?: string) => `Import failed: ${code ?? 'error'}`,
-      gameAlreadyInstalled: 'Game file is already installed.',
-      gameImported: 'Game file imported.',
-      assetImportDesktopOnly: 'File import is available in the desktop build.',
-      assetAlreadyInstalled: 'File is already installed.',
-      assetImported: 'File imported.',
-      systemFileAlreadyInstalled: 'System file is already installed.',
-      systemFileImported: 'System file imported.',
-      downloadFolderNotReady: 'Downloaded game folder is not ready yet.',
-      launchSent: 'Launch sent.',
-      smartImportSuccess: (label: string) => `Successfully imported ${label}!`,
-      smartImportButton: 'Smart Auto-Import (Keys / Firmware / BIOS)',
-      smartImportDropPrompt: 'Drop keys, firmware, or BIOS here',
-      removeConfirm: (title: string) => `Delete downloaded files for ${title}?`
-    },
-    closeTitle: 'Close',
-    setup: {
-      emulator: 'Emulator',
-      configureEmulator: (platform: string) => `Set up ${platform} emulator`,
-      chooseEmulatorAgain: (platform: string) => `Choose ${platform} emulator again`,
-      choose: 'Choose',
-      systemFiles: 'System files',
-      neededFiles: (count: number) => `Required files: ${count}`,
-      noExtraFiles: 'No extra files required',
-      gameFile: 'Game file',
-      imported: 'Imported',
-      importGameFile: 'Import local game file',
-      needsDownload: 'Needs download',
-      launch: 'Launch',
-      finishSetupFirst: 'Finish setup first',
-      check: 'Check',
-      trust: 'Trust',
-      manualSource: 'Manual source',
-      finishSetup: 'Finish setup',
-      play: 'Play',
-      hideDetails: 'Hide details',
-      details: 'Details',
-      openFolder: 'Open folder',
-      deleteFiles: 'Delete files'
-    },
-    requirementStatus: {
-      ready: 'Ready',
-      corrupt: 'Corrupt',
-      blocked: 'Blocked',
-      error: 'Error',
-      missing: 'Missing'
-    },
-    assetKind: {
-      keys: 'keys',
-      firmware: 'firmware',
-      bios: 'BIOS',
-      runtime: 'runtime'
-    },
-    downloadActions: {
-      pause: 'Pause',
-      retry: 'Retry',
-      resume: 'Resume',
-      cancel: 'Cancel'
-    },
-    selectExecutable: 'Executable'
-  },
-  launchErrors: {
-    fallbackMessage: 'Could not start the emulator.',
-    emulatorNotConfigured: {
-      title: 'Emulator is not configured',
-      message: 'Set the emulator path in Fusion Launcher before launching this platform.',
-      action: 'Open settings'
-    },
-    emulatorFileMissing: {
-      title: 'Emulator file was not found',
-      message: (path?: string) => path ? `Configured emulator executable was not found: ${path}` : 'Configured emulator executable was not found.',
-      action: 'Choose again'
-    },
-    gameFileMissing: {
-      title: 'Game file was not found',
-      message: 'The downloaded game file was moved or deleted.',
-      action: 'Download again'
-    },
-    gameFileCorrupt: {
-      title: 'Game file cannot launch',
-      message: 'The downloaded game file failed validation.',
-      action: 'Download again'
-    },
-    systemFilesMissing: {
-      title: 'System files required',
-      prefix: 'Missing',
-      empty: 'system files are required before launch.',
-      action: 'Open details'
-    },
-    systemFileCorrupt: {
-      title: 'System file failed validation',
-      prefix: 'Corrupt',
-      empty: 'system files are required before launch.',
-      action: 'Open details'
-    },
-    alreadyRunning: {
-      title: 'Game is already running',
-      message: 'Fusion Launcher has already started an emulator process for this game.',
-      action: 'Close'
-    },
-    spawnFailed: {
-      title: 'Launch failed',
-      message: 'The emulator could not be started.',
-      action: 'Close'
-    }
-  },
-  installProgress: {
-    emulator: 'Preparing emulator',
-    system_files: 'Checking system files',
-    game: 'Installing game',
-    verify: 'Final check',
-    done: 'Ready to play'
-  },
-  portingStudio: {
-    triggerButton: 'Port Game',
-    triggerButtonTooltip: 'Create, optimize, and export game configs in 1 click',
-    modalTitle: 'Game Porting & Manifest Studio',
-    modalSubtitle: 'Package your games with artwork, 60 FPS patches, and instant sharing links for friends.',
-    dragPrompt: 'Drag & Drop ROM or Game File Here',
-    dragSubtext: 'Supports .nsp, .xci, .iso, .chd, .sfc, .z64, .gba, .cue, .cso',
-    inspectingFile: 'Analyzing file & calculating SHA-256 hash...',
-    inspectingFileMetadata: 'Checking the selected file...',
-    fileMetadataOnly: 'Checksum not calculated',
-    keepFileInPlace: 'Use the existing file in its current location',
-    keepFileInPlaceDesc: 'No copy is created. Keep the file at this path; removing it from Fusion preserves the original. Uncheck to copy it into the library.',
-    fileLabel: 'Target File',
-    gameTitle: 'Game Title',
-    gameTitlePlaceholder: 'e.g. Chrono Trigger',
-    platform: 'Platform',
-    setupProfile: 'Setup Profile',
-    sizeBytes: 'File Size',
-    sha256: 'SHA-256 Checksum',
-    autoScrapeBtn: 'Auto-Fill Artwork & Info',
-    autoScraping: 'Searching SteamGridDB & ScreenScraper...',
-    coverUrl: 'Cover Image URL',
-    heroUrl: 'Hero Background URL',
-    developer: 'Developer / Studio',
-    releaseYear: 'Release Year',
-    genres: 'Genres (comma-separated)',
-    description: 'Game Description',
-    optimizationTitle: 'Optimizations & Modding Presets',
-    enable60fps: '⚡ Enable 60 FPS Patch & Unlock',
-    enable60fpsDesc: 'Injects 60 FPS optimization patch into emulator on launch',
-    autoGamepad: '🎮 Auto-Configure Gamepad Layout',
-    autoGamepadDesc: 'Pre-configures XInput / DualSense controls out of the box',
-    authorBrandingTitle: 'Creator Branding & Attribution',
-    authorBrandingDesc: 'Earn recognition, promote your community, or link your donation page.',
-    authorName: 'Author / Translator Nickname',
-    authorNamePlaceholder: 'e.g. @MechanicsVoiceOver, Dendy_Master',
-    authorUrl: 'Creator Channel / Boosty / Discord URL',
-    authorUrlPlaceholder: 'https://t.me/... or https://boosty.to/...',
-    patchVersion: 'Translation / Mod Version',
-    patchVersionPlaceholder: 'e.g. Full Russian Voiceover v1.2',
-    notes: 'Player Notes & Tips',
-    notesPlaceholder: 'e.g. Best played on Vulkan renderer with 2x scaling.',
-    distributionTitle: 'Distribution Mode',
-    modeUserProvided: '🟢 User-Provided ROM (Zero-Copyright Safe)',
-    modeUserProvidedDesc: '100% legal anywhere. Manifest contains metadata & settings; players bring their own dump.',
-    modeDirect: '🔵 Direct Download Link (HTTP / Archive.org)',
-    modeDirectPlaceholder: 'https://archive.org/... or https://my-server.com/...',
-    modeMagnet: '🟣 P2P Magnet Link (Decentralized Torrent)',
-    modeMagnetPlaceholder: 'magnet:?xt=urn:btih:...',
-    shareSectionTitle: 'Viral Share & Export',
-    copyDeepLink: 'Copy One-Click Share Link (fusion://)',
-    copyDeepLinkDesc: 'Anyone with Fusion Launcher can click this link to preview and add the game in 1 second!',
-    copyPostMarkdown: 'Copy Post Template (Telegram / Discord)',
-    saveManifestJson: 'Save .fusion.json Manifest',
-    addToLibraryBtn: 'Add to My Library & Play Now',
-    linkCopiedAlert: 'Share link copied to clipboard! Share it with your friends or community.',
-    postCopiedAlert: 'Post template copied! Paste it into Discord, Telegram, or VK.',
-    manifestSavedAlert: 'Manifest saved successfully!',
-    addedSuccessAlert: 'Game successfully added to your library!',
-    authorCardBadge: (name: string) => `Config by ${name}`,
-    authorCardLink: 'Creator Page',
-    previewCardTitle: 'Live In-App Preview'
   },
   deepLinkModal: {
-    connectSourceTitle: 'Connect External Repository',
-    inspectManifestTitle: 'Inspect Game Manifest',
-    confirmInstallTitle: 'Confirm Game Installation',
+    connectSourceTitle: 'Connect External Fusion Source',
     stepIndicator: (step: number, total: number) => `Step ${step}/${total}`,
-    connectSourceDesc: 'An external link requested access to add a repository. Verify the target host before proceeding.',
-    inspectManifestDesc: 'An external link requested installing a game. Fusion Launcher will inspect the manifest before anything is saved.',
-    confirmInstallDesc: 'Review the game details and download sources parsed from the remote manifest.',
+    connectSourceDesc: 'An external link requested adding a Fusion Source. Verify the target host before inspecting its index.',
     targetHost: 'Target Host',
     fullResource: 'Full HTTPS Resource',
-    selectGame: (count: number) => `Select Game (${count} available in manifest)`,
-    gameTitle: 'Game Title',
-    platform: 'Platform',
-    downloadHosts: 'Download Hosts / Transport',
-    torrentMagnet: 'Torrent / Magnet',
-    noRemoteSource: 'No remote download source declared',
-    emulatorNotice: 'Emulator',
-    emulatorNoticeDesc: 'Uses your configured or platform default emulator. External sources cannot supply executables.',
     cancel: 'Cancel',
     back: 'Back',
-    inspectManifest: 'Inspect Manifest',
+    inspectManifest: 'Inspect Source',
     inspectCooldown: 'Inspect in 1.5s...',
     fetching: 'Fetching...',
-    confirmProceed: 'Confirm & Proceed',
-    confirmInstall: 'Confirm & Install',
+    confirmProceed: 'Confirm & Connect',
     confirmCooldown: 'Confirming in 1.5s...',
-    installing: 'Installing...',
-    processing: 'Processing...',
-    noGamesError: 'Manifest contains no installable games.'
+    processing: 'Connecting...'
   }
 } as const;
 
@@ -855,7 +384,7 @@ export type UiText = DeepWiden<typeof en>;
 export const ru: UiText = {
   language: {
     label: 'Язык',
-    description: 'Выбери язык интерфейса. Текст каталогов остается таким, каким его дает источник.',
+    description: 'Выбери язык интерфейса. Названия и описания пакетов остаются такими, какими их отдаёт источник.',
     options: {
       en: 'English',
       ru: 'Русский'
@@ -884,70 +413,51 @@ export const ru: UiText = {
     select: 'Выбрать',
     version: 'Версия',
     hash: 'Хеш',
-    team: 'Команда',
+    team: 'Издатель',
     license: 'Лицензия',
-    games: 'Игры',
-    systemFiles: 'Системные файлы',
+    packages: 'Пакеты',
     sources: 'Источники',
     updated: 'Обновлено',
-    published: 'Опубликовано',
-    peers: 'peers',
-    share: 'Поделиться',
-    filesPreserved: (paths: string[]) => `Часть файлов сохранена: безопасность удаления не подтверждена. ${paths.join('; ')}`
+    published: 'Опубликовано'
   },
   brand: {
-    tagline: 'Ретро-библиотеки игр. Один Windows-лаунчер.',
-    demoCopy: 'Подключай источники, чтобы устанавливать и запускать разрешённый контент. Fusion Launcher поставляет только first-party demo.'
+    tagline: 'Сборки, модпаки и ПК-порты. Один открытый лаунчер для Windows.',
+    demoCopy: 'Подключай открытые источники Fusion, чтобы устанавливать слоёные сборки и запускать проверенные пакеты локально.'
   },
   actions: {
     Play: 'Играть',
+    Launch: 'Запуск',
     Retry: 'Повторить',
     Resume: 'Продолжить',
     Details: 'Детали',
-    Import: 'Импорт',
-    'Re-download': 'Скачать заново',
-    'Fix Requirements': 'Настроить',
     Install: 'Установить'
   },
   statusLabels: {
     'Ready to Play': 'Готово к запуску',
-    'Game File Issue': 'Проблема с файлом',
+    'Update Available': 'Доступно обновление',
     'Missing Requirements': 'Нужна настройка',
-    'Download Error': 'Ошибка загрузки',
+    'Download Error': 'Ошибка операции',
     Interrupted: 'Прервано',
     Paused: 'Пауза',
-    'Resolving Magnet': 'Поиск метаданных',
     Cancelling: 'Отмена',
-    Downloading: 'Загрузка',
+    Downloading: 'Установка',
+    Installing: 'Установка',
     Installed: 'Установлено',
     Cancelled: 'Отменено',
-    'Not Installed': 'Не установлено'
+    'Not Installed': 'Не установлено',
+    TrustRequired: 'Нужно доверие',
+    Ready: 'Готово'
   },
   shortStatusLabels: {
     'Missing Requirements': 'Настроить',
     'Ready to Play': 'Готово',
     'Not Installed': 'Новое',
-    'Resolving Magnet': 'Поиск'
-  },
-  sourceTrust: {
-    official: 'Официальный источник',
-    community: 'Источник сообщества',
-    unknown: 'Пользовательский источник',
-    confirmTitle: 'Подключить пользовательский источник?',
-    confirmBody: 'Fusion Launcher не проверял этот источник. Подключай его только если доверяешь автору и имеешь право использовать указанные файлы.',
-    unknownPrompt: (name: string, url: string, catalogCount: number, systemFileCount: number) => [
-      'Подключить пользовательский источник?',
-      '',
-      name,
-      url,
-      `${catalogCount} игр, ${systemFileCount} системных файлов.`,
-      '',
-      'Fusion Launcher не проверял этот источник. Подключай его только если доверяешь автору и имеешь право использовать указанные файлы.'
-    ].join('\n')
+    TrustRequired: 'Доверие',
+    Ready: 'Готово'
   },
   settings: {
     title: 'Настройки',
-    description: 'Эмуляторы, источники, хранилище и состояние лаунчера.',
+    description: 'Источники, CAS-хранилище, диагностика и обновления.',
     unsaved: 'Не сохранено',
     unsavedBadge: 'Не сохранено',
     footerDirty: 'Изменения локальные до сохранения.',
@@ -955,19 +465,16 @@ export const ru: UiText = {
     closeTitle: 'Закрыть настройки',
     sections: {
       general: 'Основные',
-      emulators: 'Эмуляторы',
-      metadata: 'Метаданные',
       sources: 'Источники',
       storage: 'Хранилище',
       diagnostics: 'Диагностика',
       updates: 'Обновления'
     },
     readiness: {
-      title: 'Готовность',
-      configured: 'Настроено',
-      ready: 'Готово',
+      title: 'Сводка',
       sources: 'Источники',
-      unsaved: 'Несохранено'
+      packages: 'Пакеты',
+      unsaved: 'Не сохранено'
     },
     statusChip: {
       ready: 'Готово',
@@ -975,150 +482,69 @@ export const ru: UiText = {
       notSet: 'Не задано',
       unsaved: 'Не сохранено',
       saved: 'Сохранено',
-      removeOnSave: 'Удалить при сохранении',
-      fileMoved: 'Файл перемещен',
       invalid: 'Некорректно'
-    },
-    emulatorDraft: {
-      removeOnSave: {
-        label: 'Удалить при сохранении',
-        detail: 'Путь этой платформы будет очищен при сохранении изменений.'
-      },
-      notSet: {
-        label: 'Не задано',
-        detail: 'Выбери executable перед запуском этой платформы.'
-      },
-      unsaved: {
-        label: 'Не сохранено',
-        detail: 'Выбрано локально. Сохрани изменения, чтобы проверить и записать путь.'
-      },
-      ready: {
-        label: 'Готово',
-        detail: 'Executable сохранен и доступен.'
-      },
-      fileMoved: {
-        label: 'Файл перемещен',
-        detail: 'Сохраненный executable больше не найден.'
-      },
-      invalid: {
-        label: 'Некорректно',
-        detail: 'Сохраненный executable не прошел проверку.'
-      },
-      saved: {
-        label: 'Сохранено',
-        detail: 'Путь executable сохранен.'
-      }
     },
     messages: {
       loadDetailsError: (error: unknown) => `Не удалось загрузить детали настроек: ${error}`,
-      nativeFilePickerUnavailable: 'Нативный выбор файла доступен в desktop-сборке Tauri. В preview можно вставить путь вручную.',
-      browseError: (error: unknown) => `Не удалось открыть выбор файла: ${error}`,
-      saveSuccess: 'Настройки сохранены. Готовность эмуляторов обновлена.',
+      saveSuccess: 'Настройки сохранены.',
       saveError: (error: unknown) => `Не удалось сохранить настройки: ${error}`
     },
     general: {
-      configured: 'Настроено',
       sources: 'Источники',
-      downloads: 'Загрузки',
-      ready: 'Готово',
+      packages: 'Пакеты',
+      downloads: 'Операции',
       health: 'Проверка',
       update: 'Обновление',
       launcherSetup: 'Настройка лаунчера',
-      copy: 'Все важное собрано в одном окне: пути к эмуляторам, источники, хранилище, диагностика и обновления.',
-      dirty: 'Есть несохраненные изменения. Сохрани их, чтобы обновить готовность запуска.',
+      copy: 'Все ключевые параметры в одном окне: адреса Fusion Source, пути CAS-хранилища, диагностика и обновления Windows.',
+      dirty: 'Есть несохранённые изменения. Сохрани их, чтобы применить новый путь библиотеки или язык.',
       synced: (mode: string) => `Настройки синхронизированы. Режим: ${mode}.`
     },
-    emulators: {
-      title: 'Пути к эмуляторам',
-      copy: 'Выбери Windows `.exe` для каждой платформы. Пути хранятся локально и нужны только для запуска игр.',
-      active: (platform: string) => `Активно: ${platform}`,
-      expectedFile: (file: string) => `Ожидаемый файл: ${file}`,
-      pathSr: (platform: string) => `Путь к эмулятору ${platform}`,
-      pathPlaceholder: 'Путь к .exe',
-      chooseExecutable: (platform: string) => `Выбрать ${platform} executable`,
-      pickerTitle: (platform: string) => `Выбери эмулятор для ${platform}`,
-      windowsExecutable: 'Windows executable',
-      downloadableDetail: (name: string) => `Fusion Launcher will download and manage ${name} in app data.`,
-      manualDetail: (name: string) => `${name} must be selected from an emulator you already installed.`,
-      openFolder: 'Open folder',
-      installSuccess: (name: string) => `${name} is ready.`,
-      installError: (name: string, error: unknown) => `Failed to download ${name}: ${error}`,
-      selectSuccess: (name: string) => `${name} path saved.`,
-      selectError: (name: string, error: unknown) => `Failed to select ${name}: ${error}`,
-      removeSuccess: (name: string) => `${name} removed from Fusion Launcher.`,
-      removeError: (name: string, error: unknown) => `Failed to remove ${name}: ${error}`,
-      openFolderError: (name: string, error: unknown) => `Failed to open ${name} folder: ${error}`,
-      removeManagedConfirm: (name: string, platform: string) => `Remove ${name} for ${platform}? Fusion Launcher will delete only its managed app-data folder.`,
-      forgetManualConfirm: (name: string, platform: string) => `Forget the selected ${name} path for ${platform}? User files will stay on disk.`
-    },
     sourcesPanel: {
-      title: 'Сообщество и личные источники',
-      copy: 'Подключи URL сообщества или импортируй локальный JSON. Неизвестные источники стоит проверить перед подключением.',
-      addTitle: 'Добавить источник',
-      addCopy: 'Вставь URL или JSON источника — репозиторий сообщества/личный или манифест игр. Формат определяется автоматически; ничего не качается, игры просто появляются в библиотеке.',
+      title: 'Источники Fusion (v1.0)',
+      copy: 'Подключи HTTPS-ссылку на Fusion Source или укажи локальную папку с релизом. Подписи Ed25519 и хеши BLAKE3 проверяются локально.',
+      addTitle: 'Добавить источник Fusion',
+      addCopy: 'Вставь HTTPS URL индекса или выбери локальную папку. Тяжёлые данные не качаются до тех пор, пока ты не откроешь пакет и не укажешь свои файлы.',
+      placeholder: 'https://example.com/index.json',
       addButton: 'Добавить источник',
-      adding: 'Добавляем источник...',
-      added: 'Источник добавлен. Его игры теперь в библиотеке.',
-      template: 'Шаблон',
-      templateTitle: 'Подставить шаблон source URL',
-      importJsonTitle: 'Импортировать JSON источника',
-      connected: 'Подключенные источники',
-      busy: 'В работе...',
-      empty: 'Источники сообщества пока не подключены.',
-      executableAssets: 'Источник содержит исполняемые файлы',
-      unknownSource: 'Пользовательский источник: проверь команду и права на файлы перед подключением.',
-      executableRequiresTrust: 'Исполняемые файлы требуют доверенного источника',
-      manifest: {
-        title: 'Установка из манифеста',
-        copy: 'Вставь URL манифеста или сам JSON. Загрузи его, выбери игру и установи все, что дает манифест.',
-        placeholder: 'https://example.com/manifest.json или JSON манифеста',
-        load: 'Загрузить',
-        gamesTitle: 'Игры в манифесте',
-        empty: 'В этом манифесте нет игр.',
-        emulatorIncluded: 'Эмулятор включён',
-        install: 'Установить',
-        installing: 'Установка...',
-        installed: 'Установлено',
-        needsAttention: 'Требует внимания',
-        addSource: 'Добавить источник',
-        addingSource: 'Добавляем источник...',
-        sourceAdded: 'Источник добавлен. Его игры теперь в библиотеке — устанавливай любую когда захочешь.'
-      }
+      adding: 'Подключаем источник...',
+      added: 'Источник подключён. Пакеты появились в библиотеке.',
+      connected: 'Подключённые источники',
+      empty: 'Источники Fusion пока не подключены.'
     },
     storage: {
-      title: 'Хранилище',
-      copy: 'Выбери папку библиотеки для эмуляторов, игр и системных файлов и проверь локальные пути desktop-сборки.',
-      downloadFolder: 'Папка загрузок',
+      title: 'CAS и рабочие папки',
+      copy: 'Выбери корневую папку библиотеки для неизменяемого BLAKE3 CAS-хранилища, изолированных workspace-сборок и снимков сохранений.',
       libraryFolder: 'Папка библиотеки',
+      casObjects: 'CAS-объекты (.fusion-source/cas)',
+      workspaces: 'Рабочие сборки (.fusion-source/workspaces)',
+      persistence: 'Сохранения и данные (.fusion-source/persistence)',
       browse: 'Обзор',
       appData: 'Данные приложения',
       logs: 'Логи'
     },
     diagnostics: {
       title: 'Диагностика',
-      copy: 'Проверка профилей запуска, системных файлов, источников и состояния загрузчика.',
+      copy: 'Проверка подключённых источников Fusion, установленных сборок и состояния CAS-хранилища.',
       run: 'Запустить',
-      copyReport: 'Копировать отчет',
+      copyReport: 'Копировать отчёт',
       openLogs: 'Открыть логи',
-      profilesLoading: 'Профили платформ загружаются.',
-      notRun: 'Диагностика еще не запускалась.',
+      notRun: 'Запусти диагностику, чтобы проверить источники, установленные пакеты и CAS-хранилище.',
       groups: {
-        emulators: 'Эмуляторы',
-        launchProfiles: 'Профили запуска',
-        systemFiles: 'Системные файлы',
-        gameFiles: 'Файлы игр',
-        sources: 'Источники'
+        sources: 'Источники',
+        installations: 'Установленные пакеты',
+        storage: 'CAS и хранилище'
       }
     },
     updates: {
       title: 'Обновления',
-      copy: 'Проверка обновлений для Windows MVP-сборки через GitHub Releases.',
+      copy: 'Проверка обновлений Fusion Launcher для Windows через GitHub Releases.',
       panelTitle: 'Проверка обновлений',
-      panelCopy: 'Обновления Windows MVP-сборки через GitHub Releases.',
+      panelCopy: 'Подписанные обновления Windows-версии через GitHub Releases.',
       checkIdle: 'Проверь обновления, когда будет удобно.',
       checking: 'Проверяем GitHub Releases...',
       installing: 'Скачиваем и устанавливаем обновление...',
-      upToDate: (version?: string | null) => `Fusion Launcher обновлен${version ? ` (${version})` : ''}.`,
+      upToDate: (version?: string | null) => `Fusion Launcher актуален${version ? ` (${version})` : ''}.`,
       available: (version?: string | null) => `Доступна версия ${version ?? 'unknown'}`,
       installNow: 'Обновить сейчас',
       retry: 'Повторить',
@@ -1147,33 +573,25 @@ export const ru: UiText = {
     emptyHealth: 'Записей пока нет.'
   },
   dashboard: {
-    dropzone: {
-      title: 'Бросьте файл для установки или импорта',
-      description: 'Системные файлы (prod.keys, прошивки PS3, BIOS), образы игр (.nsp, .iso, .zip) или источники (.json)',
-      processing: 'Анализ и установка файла...',
-      installedSystem: (label: string) => `Установлен системный компонент: ${label}`,
-      installedGame: (title: string) => `Импортирована игра: ${title}`,
-      gamePayloadNotice: (fileName: string) => `Обнаружен образ игры: ${fileName}. Откройте игру в библиотеке для привязки.`,
-      sourceConnected: (name: string) => `Подключен источник: ${name}`
-    },
     filters: {
-      all: 'Все игры',
+      all: 'Все пакеты',
+      ready: 'Готово к запуску',
       installed: 'Установленные',
-      downloading: 'Загружаются',
+      downloading: 'Активные операции',
       missing: 'Нужна настройка'
     },
     sorts: {
       title: 'По названию',
       status: 'По статусу',
-      platform: 'По платформе',
-      repository: 'По источнику'
+      platform: 'По типу',
+      source: 'По источнику'
     },
     topbar: {
-      searchAria: 'Поиск игр и коллекций',
-      searchPlaceholder: 'Поиск игр, коллекций, друзей...',
+      searchAria: 'Поиск сборок, модпаков и пакетов',
+      searchPlaceholder: 'Поиск сборок, модов, пакетов...',
       clearSearch: 'Очистить поиск',
       searchResults: 'Результаты поиска',
-      searchNoResults: 'Игры не найдены',
+      searchNoResults: 'Пакеты не найдены',
       searchViewAll: (count: number) => `Показать все (${count}) в библиотеке`,
       refreshTitle: 'Обновить',
       settingsTitle: 'Открыть настройки',
@@ -1191,75 +609,49 @@ export const ru: UiText = {
       }
     },
     messages: {
-      settingsLoadError: (error: unknown) => `Не удалось загрузить настройки: ${error}`,
-      sourceUrlRequired: 'Укажи URL источника.',
       sourceChecked: 'Источник проверен',
-      sourceConnected: 'Источник подключен',
-      localJsonDesktopOnly: 'Импорт локального JSON доступен в desktop-сборке.',
-      selectSourceJson: 'Select Fusion Launcher source JSON',
-      repositoryJson: 'Repository JSON',
+      sourceConnected: 'Источник подключён',
       diagnosticsCopied: 'Диагностика скопирована',
-      downloadCompleted: 'Загрузка завершена',
-      installComplete: 'Установка завершена',
-      installNeedsAttention: 'Установка требует внимания',
-      installNeedsAttentionDetail: 'Установка требует внимания.',
+      downloadCompleted: 'Установка завершена',
       launchSent: 'Запуск отправлен'
     },
     rails: {
-      continuePlaying: 'Продолжить играть',
-      exploreLibrary: 'Исследовать библиотеку',
-      downloads: 'Загрузки',
+      exploreLibrary: 'Обзор библиотеки',
+      downloads: 'Операции',
       needsSetup: 'Нужна настройка',
       recentlyAdded: 'Недавно добавленные'
     },
     library: {
       eyebrow: 'Библиотека',
-      title: 'Все твои игры',
+      title: 'Все пакеты',
       description: (visible: number, total: number) => `${visible} видно / ${total} всего`,
       searchPlaceholder: 'Поиск по библиотеке',
       clearSearch: 'Очистить поиск',
       sortAria: 'Сортировка библиотеки',
-      empty: 'Нет игр под выбранные фильтры.'
+      empty: 'Нет пакетов под выбранные фильтры.'
     },
     downloads: {
-      eyebrow: 'Загрузки',
-      title: 'Центр загрузок',
-      activeDescription: (count: number) => `Активная загрузка в работе / ${count} записей`,
-      idleDescription: (count: number) => `Очередь готова / ${count} записей`,
+      eyebrow: 'Операции',
+      title: 'Центр операций',
+      activeDescription: (count: number) => `Идёт установка или восстановление / операций: ${count}`,
+      idleDescription: (count: number) => `Очередь готова / операций: ${count}`,
       active: 'Активно',
-      paused: 'Пауза',
+      paused: 'Отменено',
       errors: 'Ошибки',
-      downloaded: 'Скачано',
-      empty: 'Загрузок пока нет. Начни установку из главной или библиотеки.',
-      pause: 'Пауза',
-      resume: 'Продолжить',
-      retry: 'Повторить',
-      play: 'Играть',
-      cancel: 'Отменить',
-      openFolder: 'Открыть папку',
-      deleteFiles: 'Удалить файлы',
-      deleteConfirm: (title: string) => `Удалить скачанные файлы для ${title}?`,
-      statusHints: {
-        queued: 'В очереди загрузки.',
-        interrupted: 'Восстановлено после перезапуска. Продолжи, чтобы скачать дальше.',
-        paused: 'Пауза сохранена.',
-        resolving: 'Ищем magnet-метаданные.',
-        cancelling: 'Отменяем и очищаем частичные файлы.',
-        cancelled: 'Отмененная сессия сохранена для диагностики.',
-        error: 'Повтори из сохраненного состояния загрузки.'
-      }
+      downloaded: 'Обработано',
+      empty: 'Операций пока нет. Открой любой пакет в библиотеке, чтобы установить или восстановить сохранения.'
     }
   },
   shell: {
     nav: {
       home: 'Главная',
       library: 'Библиотека',
-      downloads: 'Загрузки',
+      downloads: 'Операции',
       settings: 'Настройки'
     },
     stats: {
       sources: 'Источники',
-      activeDownloads: 'Активные загрузки'
+      activeDownloads: 'Активные операции'
     },
     hints: {
       select: 'Выбрать',
@@ -1273,410 +665,76 @@ export const ru: UiText = {
     },
     hero: {
       emptyTitle: 'Библиотека пока пустая',
-      emptyCopy: 'Открой настройки или установи игру из манифеста.',
+      emptyCopy: 'Открой настройки и подключи HTTPS-источник Fusion или локальную папку.',
       openSettings: 'Открыть настройки',
       status: 'Статус',
       source: 'Источник',
       progress: 'Прогресс',
-      mvpDemo: 'MVP Demo',
       detailsTitle: 'Детали'
     },
     collections: {
       title: 'Коллекции',
-      all: 'Все игры',
+      all: 'Все пакеты',
       ready: 'Готово к запуску',
-      downloads: 'Загрузки',
+      downloads: 'Операции',
       missing: 'Нужна настройка',
-      count: (count: number) => `${count} игр`
+      count: (count: number) => `${count} ${count % 10 === 1 && count % 100 !== 11 ? 'пакет' : count % 10 >= 2 && count % 10 <= 4 && (count % 100 < 12 || count % 100 > 14) ? 'пакета' : 'пакетов'}`
     }
   },
   onboarding: {
-    messages: {
-      builtInDemoMissing: 'Игра из манифеста не найдена после настройки.',
-      playableReady: 'Игра готова к запуску.',
-      noPlayableDemo: 'Готовая игра пока не подключена.',
-      launched: (title: string) => `Запущено: ${title}.`,
-      localJsonDesktopOnly: 'Импорт локального JSON доступен в desktop-сборке.',
-      fileBrowseDesktopOnly: 'Выбор файла доступен в desktop-сборке. Для preview вставь путь вручную.',
-      browseError: (error: unknown) => `Не удалось выбрать эмулятор: ${error}`
-    },
     firstRun: 'Первый запуск',
-    title: 'Настрой Fusion Launcher перед запуском',
-    copy: 'Установи одну игру из манифеста и настрой подходящий эмулятор. Коммерческие ROM, BIOS, firmware и keys не входят в поставку.',
+    title: 'Подключи первый источник Fusion',
+    copy: 'Fusion Launcher управляет сборками, модпаками и ПК-портами по открытому стандарту Fusion Source v1.0. Коммерческие файлы не входят в поставку.',
     stepperLabel: 'Шаги первого запуска',
     continue: 'Продолжить',
     steps: {
       welcome: 'Старт',
-      source: 'Манифест',
-      metadata: 'Метаданные',
-      emulator: 'Эмулятор',
+      source: 'Источник',
       ready: 'Готово'
     },
     stepDetails: {
-      welcome: 'Язык и общий план настройки',
-      source: 'Загрузка и установка из манифеста',
-      metadata: 'Выбор источников метаданных',
-      emulator: 'Установка или выбор подходящего эмулятора',
-      ready: 'Проверка готовности и вход в лаунчер'
+      welcome: 'Язык и архитектура сборок',
+      source: 'Подключение HTTPS URL или локальной папки',
+      ready: 'Проверка каталога и вход в лаунчер'
     },
     welcome: {
-      title: 'Начнем с базовой настройки',
-      copy: 'Fusion Launcher сначала устанавливает игру из манифеста, затем выбирает как заполнять карточки метаданными, а после настраивает подходящий эмулятор для запуска.'
+      title: 'Неразрушающие слоёные сборки на Windows',
+      copy: 'Выбери язык интерфейса. Далее подключи HTTPS-адрес источника Fusion или локальную папку — твои базовые файлы останутся нетронутыми, а сохранения будут изолированы.'
     },
     sourceStep: {
-      title: 'Установи из манифеста',
-      copy: 'Вставь URL манифеста или JSON, нажми "Загрузить" и установи одну игру. Манифест может содержать ROM и ссылку на эмулятор.',
-      demoCopy: 'Манифест - единственный путь первого запуска.',
-      useDemo: 'Использовать манифест',
-      connected: (count: number) => `Манифест установлен / игр: ${count}`,
-      notConnected: 'Сначала установи игру из манифеста, потом настраивай эмуляторы.'
-    },
-    metadataStep: {
-      title: 'Выбери стратегию метаданных',
-      copy: 'Метаданные отвечают за названия, описания, обложки, жанры и artwork. Выбери базовый режим сейчас; детали можно менять позже.',
-      sourcesTitle: 'Откуда берутся метаданные',
-      sources: [
-        {
-          title: 'Manifest JSON',
-          copy: 'Установленный манифест может уже содержать названия, описания, изображения, жанры и подсказки запуска.'
-        },
-        {
-          title: 'ScreenScraper',
-          copy: 'Опциональный поиск по аккаунту для игровых метаданных и обложек после импорта.'
-        },
-        {
-          title: 'SteamGridDB',
-          copy: 'Опциональный источник hero, logo и grid artwork.'
-        },
-        {
-          title: 'Ручные правки',
-          copy: 'Любую игру можно поправить позже из экрана деталей.'
-        }
-      ],
-      strategyTitle: 'Что Fusion Launcher использует первым?',
-      strategies: {
-        source: {
-          title: 'Использовать метаданные манифеста',
-          copy: 'Рекомендуется для первого запуска. Используй каталог манифеста сейчас и улучшай игры позже при необходимости.',
-          badge: 'Рекомендуется'
-        },
-        screenscraper: {
-          title: 'Подключить metadata-сервисы',
-          copy: 'Сохрани ScreenScraper или SteamGridDB credentials сейчас. Пустые поля допустимы, их можно заполнить позже.',
-          badge: 'Опционально'
-        },
-        manual: {
-          title: 'Буду редактировать вручную',
-          copy: 'Продолжить без сервисов и заполнять недостающие метаданные из деталей игры.',
-          badge: null
-        }
-      },
-      credentialsTitle: 'Опциональные credentials сервисов',
-      credentialsCopy: 'ScreenScraper улучшает игровые метаданные. SteamGridDB улучшает artwork. Credentials хранятся локально.',
-      optional: 'Опционально',
-      ssid: 'ScreenScraper SSID',
-      password: 'Пароль ScreenScraper',
-      region: 'Регион',
-      regions: {
-        auto: 'Авто',
-        eu: 'Европа',
-        us: 'США',
-        jp: 'Япония'
-      },
-      steamgriddbKey: 'SteamGridDB API key',
-      steamgriddbPlaceholder: 'Можно оставить пустым',
-      save: 'Сохранить выбор метаданных'
-    },
-    emulatorStep: {
-      title: 'Настрой подходящий эмулятор',
-      copy: 'Для входа в лаунчер достаточно одного готового эмулятора. Остальные платформы можно настроить позже в Settings.',
-      needsSource: 'Сначала установи игру из манифеста, чтобы Fusion Launcher показал только нужные профили эмуляторов.',
-      noCatalog: 'Манифест установлен, но каталог пуст.',
-      noProfiles: 'Для этого каталога не найден поддерживаемый профиль настройки.',
-      autoDetail: (name: string) => `${name} можно установить автоматически для этой платформы.`,
-      manualDetail: (name: string) => `${name} требует выбрать уже установленный executable.`,
-      install: (name: string) => `Установить ${name}`
+      title: 'Подключи источник Fusion',
+      copy: 'Вставь HTTPS URL индекса Fusion Source или выбери локальную папку с релизом (`index.json`).',
+      connected: (count: number) => `Источник подключён · пакетов: ${count}`,
+      notConnected: 'Подключи источник Fusion перед продолжением.'
     },
     readyStep: {
       title: 'Лаунчер готов',
-      copy: 'Обязательная настройка завершена. Storage, diagnostics, metadata-сервисы и дополнительные эмуляторы останутся в Settings.',
+      copy: 'Первый источник Fusion подключён. Пути CAS-хранилища, диагностика, обновления и дополнительные источники доступны в Настройках.',
       catalog: 'Каталог',
-      sourceReady: 'Игра из манифеста установлена.',
-      catalogReady: 'Игры из манифеста доступны в каталоге.',
-      catalogMissing: 'В установленном манифесте нет игр.',
-      metadataReady: 'Стратегия метаданных выбрана.',
-      metadataMissing: 'Выбери, как Fusion Launcher будет заполнять метаданные.',
-      emulatorReady: 'Хотя бы один подходящий эмулятор готов.',
-      emulatorMissing: 'Настрой один эмулятор для платформы из каталога.',
-      demoOptional: 'Опционально: открой детали игры, чтобы завершить оставшийся импорт.',
-      fixSource: 'Исправить манифест',
-      fixMetadata: 'Исправить метаданные',
-      fixEmulator: 'Исправить эмулятор',
+      sourceReady: 'Индекс Fusion Source подключён.',
+      catalogReady: 'Пакеты из каталога готовы к обзору.',
+      catalogMissing: 'В подключённом источнике пока нет пакетов.',
+      fixSource: 'К источнику',
       openLauncher: 'Открыть лаунчер'
     },
-    builtInDemo: 'Установка из манифеста',
-    withMesen: (version: string) => `с Mesen2 ${version}`,
-    play: 'Играть',
-    setupDemo: 'Настроить манифест',
     setup: {
-      source: 'Манифест',
-      sourceDetail: 'Игра из манифеста установлена',
-      metadata: 'Метаданные',
-      metadataDetail: 'Стратегия метаданных и artwork выбрана',
-      emulator: 'Эмулятор',
-      emulatorDetail: 'Автонастройка Mesen2',
-      demoRom: 'Файл игры',
-      demoRomDetail: 'Файл игры из манифеста',
-      ready: 'Готово',
-      readyDetail: 'После настройки запуск должен пройти без ошибок'
-    },
-    sourceCard: {
-      title: 'Манифест',
-      copy: 'Вставь URL манифеста или JSON.',
-      sourceUrl: 'URL манифеста',
-      jsonFile: 'JSON file'
-    },
-    manualTools: 'Ручные инструменты эмулятора и манифеста',
-    manualEmulator: 'Ручная настройка эмулятора',
-    expected: (file: string) => `Expected: ${file}`,
-    saveEmulator: 'Сохранить эмулятор',
-    demoTools: 'Инструменты манифеста',
-    builtInDemoButton: 'Манифест',
-    checkDemo: 'Проверить манифест',
-    downloadDemo: 'Установить игру',
-    preview: {
-      games: (count: number) => `${count} games`,
-      systemFiles: (count: number) => `${count} system files`,
-      version: (version: string) => `Version ${version}`,
-      executableAssets: 'Источник содержит исполняемые файлы',
-      verifyUnknown: 'Проверь этот пользовательский источник перед подключением.'
+      source: 'Источник'
     }
-  },
-  gameDetails: {
-    downloadTitles: {
-      queued: 'В очереди',
-      resolving: 'Поиск метаданных',
-      downloading: 'Загрузка',
-      paused: 'Пауза',
-      interrupted: 'Прервано',
-      completed: 'Скачано',
-      cancelling: 'Отмена',
-      cancelled: 'Отменено',
-      error: 'Ошибка загрузки',
-      checking: 'Проверка загрузки',
-      idle: 'Загрузка'
-    },
-    messages: {
-      resolveDownloadFolderFailed: (error: unknown) => `Не удалось определить папку загрузки: ${error}`,
-      importLocalGame: 'Импортируй локальный файл игры из панели настройки.',
-      noAutomaticSource: 'Для этой игры нет автоматического источника загрузки.',
-      installComplete: 'Установка завершена. Можно играть.',
-      installNeedsAttention: 'Установка требует внимания.',
-      importFailed: (code?: string) => `Import failed: ${code ?? 'error'}`,
-      gameAlreadyInstalled: 'Файл игры уже установлен.',
-      gameImported: 'Файл игры импортирован.',
-      assetImportDesktopOnly: 'Импорт файла доступен в desktop-сборке.',
-      assetAlreadyInstalled: 'Файл уже установлен.',
-      assetImported: 'Файл импортирован.',
-      systemFileAlreadyInstalled: 'Системный файл уже установлен.',
-      systemFileImported: 'Системный файл импортирован.',
-      downloadFolderNotReady: 'Папка скачанной игры пока не готова.',
-      launchSent: 'Запуск отправлен.',
-      smartImportSuccess: (label: string) => `Успешно установлен компонент ${label}!`,
-      smartImportButton: 'Умный авто-импорт (Ключи / Прошивка / BIOS)',
-      smartImportDropPrompt: 'Перетащите ключи, прошивку или BIOS сюда',
-      removeConfirm: (title: string) => `Удалить скачанные файлы для ${title}?`
-    },
-    closeTitle: 'Закрыть',
-    setup: {
-      emulator: 'Эмулятор',
-      configureEmulator: (platform: string) => `Настрой эмулятор ${platform}`,
-      chooseEmulatorAgain: (platform: string) => `Выбери эмулятор ${platform} заново`,
-      choose: 'Выбрать',
-      systemFiles: 'Системные файлы',
-      neededFiles: (count: number) => `Нужных файлов: ${count}`,
-      noExtraFiles: 'Дополнительные файлы не нужны',
-      gameFile: 'Файл игры',
-      imported: 'Импортировано',
-      importGameFile: 'Импортировать файл игры',
-      needsDownload: 'Нужно скачать',
-      launch: 'Запуск',
-      finishSetupFirst: 'Сначала заверши настройку',
-      check: 'Проверить',
-      trust: 'Доверять',
-      manualSource: 'Ручной источник',
-      finishSetup: 'Завершить настройку',
-      play: 'Играть',
-      hideDetails: 'Скрыть детали',
-      details: 'Детали',
-      openFolder: 'Открыть папку',
-      deleteFiles: 'Удалить файлы'
-    },
-    requirementStatus: {
-      ready: 'Готово',
-      corrupt: 'Поврежден',
-      blocked: 'Заблокировано',
-      error: 'Ошибка',
-      missing: 'Отсутствует'
-    },
-    assetKind: {
-      keys: 'ключи',
-      firmware: 'firmware',
-      bios: 'BIOS',
-      runtime: 'runtime'
-    },
-    downloadActions: {
-      pause: 'Пауза',
-      retry: 'Повторить',
-      resume: 'Продолжить',
-      cancel: 'Отменить'
-    },
-    selectExecutable: 'Executable'
-  },
-  launchErrors: {
-    fallbackMessage: 'Не удалось запустить эмулятор.',
-    emulatorNotConfigured: {
-      title: 'Эмулятор не настроен',
-      message: 'Укажи Fusion Launcher путь к эмулятору перед запуском этой платформы.',
-      action: 'Открыть настройки'
-    },
-    emulatorFileMissing: {
-      title: 'Файл эмулятора не найден',
-      message: (path?: string) => path ? `Настроенный executable эмулятора не найден: ${path}` : 'Настроенный executable эмулятора не найден.',
-      action: 'Выбрать заново'
-    },
-    gameFileMissing: {
-      title: 'Файл игры не найден',
-      message: 'Скачанный файл игры был перемещен или удален.',
-      action: 'Скачать заново'
-    },
-    gameFileCorrupt: {
-      title: 'Файл игры не запускается',
-      message: 'Скачанный файл игры не прошел проверку.',
-      action: 'Скачать заново'
-    },
-    systemFilesMissing: {
-      title: 'Нужны системные файлы',
-      prefix: 'Не хватает',
-      empty: 'системные файлы нужны перед запуском.',
-      action: 'Открыть детали'
-    },
-    systemFileCorrupt: {
-      title: 'Системный файл не прошел проверку',
-      prefix: 'Повреждено',
-      empty: 'системные файлы нужны перед запуском.',
-      action: 'Открыть детали'
-    },
-    alreadyRunning: {
-      title: 'Игра уже запущена',
-      message: 'Fusion Launcher уже запустил процесс эмулятора для этой игры.',
-      action: 'Закрыть'
-    },
-    spawnFailed: {
-      title: 'Запуск не удался',
-      message: 'Эмулятор не удалось запустить.',
-      action: 'Закрыть'
-    }
-  },
-  installProgress: {
-    emulator: 'Готовим эмулятор',
-    system_files: 'Проверяем системные файлы',
-    game: 'Устанавливаем игру',
-    verify: 'Финальная проверка',
-    done: 'Можно играть'
-  },
-  portingStudio: {
-    triggerButton: 'Портировать игру',
-    triggerButtonTooltip: 'Создание, оптимизация и экспорт конфигов игр в 1 клик',
-    modalTitle: 'Студия портирования и упаковки игр',
-    modalSubtitle: 'Упакуйте игру с обложками, 60 FPS патчами и ссылкой для друзей за 15 секунд.',
-    dragPrompt: 'Перетащите ROM или файл игры сюда',
-    dragSubtext: 'Поддерживаются .nsp, .xci, .iso, .chd, .sfc, .z64, .gba, .cue, .cso',
-    inspectingFile: 'Анализ файла и расчет SHA-256 хеша...',
-    inspectingFileMetadata: 'Проверяем выбранный файл...',
-    fileMetadataOnly: 'Контрольная сумма не вычислялась',
-    keepFileInPlace: 'Использовать файл на месте',
-    keepFileInPlaceDesc: 'Копия не создаётся. Сохраняйте файл по этому пути; удаление из Fusion оставляет оригинал. Снимите флажок, чтобы скопировать файл в библиотеку.',
-    fileLabel: 'Файл игры',
-    gameTitle: 'Название игры',
-    gameTitlePlaceholder: 'Например, Chrono Trigger',
-    platform: 'Платформа',
-    setupProfile: 'Профиль эмулятора',
-    sizeBytes: 'Размер файла',
-    sha256: 'Хеш SHA-256',
-    autoScrapeBtn: 'Авто-поиск обложек и инфо',
-    autoScraping: 'Поиск в SteamGridDB и ScreenScraper...',
-    coverUrl: 'Ссылка на обложку (Cover)',
-    heroUrl: 'Ссылка на фон (Hero)',
-    developer: 'Разработчик / Студия',
-    releaseYear: 'Год выпуска',
-    genres: 'Жанры (через запятую)',
-    description: 'Описание игры',
-    optimizationTitle: 'Оптимизация и пресеты',
-    enable60fps: '⚡ Включить 60 FPS патч и анлок',
-    enable60fpsDesc: 'Автоматически применяет 60 FPS патч перед запуском игры',
-    autoGamepad: '🎮 Авто-настройка геймпада',
-    autoGamepadDesc: 'Предустановленная раскладка для XInput / DualSense',
-    authorBrandingTitle: 'Атрибуция автора и сообщества',
-    authorBrandingDesc: 'Получите признание, приведите игроков в свой канал или страницу донатов.',
-    authorName: 'Ник автора / студии перевода',
-    authorNamePlaceholder: 'Например, @MechanicsVoiceOver, Dendy_Master',
-    authorUrl: 'Ссылка на канал / Boosty / Telegram / VK',
-    authorUrlPlaceholder: 'https://t.me/... или https://boosty.to/...',
-    patchVersion: 'Версия перевода или мода',
-    patchVersionPlaceholder: 'Например, Полная русская озвучка v1.2',
-    notes: 'Советы для игроков',
-    notesPlaceholder: 'Например, Рекомендуется рендер Vulkan и апскейл 2x.',
-    distributionTitle: 'Режим распространения',
-    modeUserProvided: '🟢 Чистый конфиг (Zero-Copyright Safe)',
-    modeUserProvidedDesc: '100% легально везде. Конфиг содержит настройки и арты; игроки используют свой ROM.',
-    modeDirect: '🔵 Прямая ссылка (HTTP / Облако)',
-    modeDirectPlaceholder: 'https://archive.org/... или https://my-server.com/...',
-    modeMagnet: '🟣 P2P Magnet-ссылка (Torrent)',
-    modeMagnetPlaceholder: 'magnet:?xt=urn:btih:...',
-    shareSectionTitle: 'Виральный шеринг и запуск',
-    copyDeepLink: 'Скопировать ссылку для друзей (fusion://)',
-    copyDeepLinkDesc: 'Игроки кликают по ссылке в браузере или мессенджере — и игра сразу в лаунчере!',
-    copyPostMarkdown: 'Скопировать пост для Telegram / Discord',
-    saveManifestJson: 'Сохранить файл .fusion.json',
-    addToLibraryBtn: 'Добавить в библиотеку и играть',
-    linkCopiedAlert: 'Ссылка скопирована в буфер обмена! Отправьте её друзьям или в сообщество.',
-    postCopiedAlert: 'Шаблон поста скопирован! Вставьте его в Telegram, Discord или VK.',
-    manifestSavedAlert: 'Файл манифеста успешно сохранен!',
-    addedSuccessAlert: 'Игра успешно добавлена в вашу библиотеку!',
-    authorCardBadge: (name: string) => `Конфиг подготовил: ${name}`,
-    authorCardLink: 'Страница автора',
-    previewCardTitle: 'Превью в лаунчере'
   },
   deepLinkModal: {
-    connectSourceTitle: 'Подключение внешнего репозитория',
-    inspectManifestTitle: 'Проверка манифеста игры',
-    confirmInstallTitle: 'Подтверждение установки игры',
+    connectSourceTitle: 'Подключение внешнего источника Fusion',
     stepIndicator: (step: number, total: number) => `Шаг ${step}/${total}`,
-    connectSourceDesc: 'Внешняя ссылка запросила добавление репозитория. Проверьте целевой хост перед продолжением.',
-    inspectManifestDesc: 'Внешняя ссылка запросила установку игры. Fusion Launcher проверит манифест до сохранения данных.',
-    confirmInstallDesc: 'Проверьте сведения об игре и источниках загрузки из удалённого манифеста.',
+    connectSourceDesc: 'Внешняя ссылка запросила подключение источника Fusion. Проверьте хост перед загрузкой индекса.',
     targetHost: 'Целевой хост',
     fullResource: 'Полный HTTPS-ресурс',
-    selectGame: (count: number) => `Выберите игру (в манифесте доступно: ${count})`,
-    gameTitle: 'Название игры',
-    platform: 'Платформа',
-    downloadHosts: 'Источники загрузки / транспорт',
-    torrentMagnet: 'Торрент / Magnet',
-    noRemoteSource: 'Удалённые источники загрузки не указаны',
-    emulatorNotice: 'Эмулятор',
-    emulatorNoticeDesc: 'Используется настроенный или стандартный эмулятор платформы. Внешние источники не могут передавать исполняемые файлы.',
     cancel: 'Отмена',
     back: 'Назад',
-    inspectManifest: 'Проверить манифест',
+    inspectManifest: 'Проверить источник',
     inspectCooldown: 'Проверка через 1.5с...',
     fetching: 'Загрузка...',
-    confirmProceed: 'Подтвердить и продолжить',
-    confirmInstall: 'Подтвердить и установить',
+    confirmProceed: 'Подтвердить и подключить',
     confirmCooldown: 'Подтверждение через 1.5с...',
-    installing: 'Установка...',
-    processing: 'Обработка...',
-    noGamesError: 'Манифест не содержит игр для установки.'
+    processing: 'Подключение...'
   }
 };
 

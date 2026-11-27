@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 
-import { previewApi } from '../src/lib/previewData.ts';
 import { fusionPreviewApi, FUSION_PREVIEW_URL } from '../src/lib/fusionPreviewData.ts';
 
 const checks = [];
@@ -17,143 +16,115 @@ async function check(label, action) {
   }
 }
 
-await check('repository preview and connect', async () => {
-  const url = 'https://community.example/fusion-launcher-repository.json';
-  const preview = await previewApi.previewRepository(url);
-  assert.equal(preview.url, url);
-  assert.ok(preview.catalogCount > 0, 'preview must expose catalog items');
-  assert.ok(preview.contentHash, 'preview must expose content hash');
+await check('Fusion source preview, connect, and catalog listing', async () => {
+  fusionPreviewApi.reset();
+  const preview = await fusionPreviewApi.preview(FUSION_PREVIEW_URL);
+  assert.equal(preview.url, FUSION_PREVIEW_URL);
+  assert.ok(preview.gameCount > 0, 'preview must expose package count');
 
-  const connected = await previewApi.connectRepository(url);
-  const repositories = await previewApi.listRepositories();
-  assert.ok(repositories.some((repository) => repository.id === connected.id));
-  assert.ok(connected.catalogCount >= preview.catalogCount);
+  const source = await fusionPreviewApi.add(FUSION_PREVIEW_URL);
+  const sources = await fusionPreviewApi.list();
+  assert.ok(sources.some((entry) => entry.sourceId === source.sourceId));
 
-  const catalog = await previewApi.getCatalog();
-  assert.ok(catalog.length >= preview.catalogCount);
-  assert.ok(catalog.some((game) => game.id === 'fusion_launcher_nes_smoke'));
-  const profiles = await previewApi.listPlatformSetupProfiles();
-  assert.ok(profiles.some((profile) => profile.id === 'nes-mesen'));
-  assert.ok(profiles.some((profile) => profile.id === 'switch-manual'));
+  const catalog = await fusionPreviewApi.catalog();
+  assert.ok(catalog.some((entry) => entry.gameId === 'runtime-demo'));
+  assert.ok(catalog.some((entry) => entry.gameId === 'coop-demo'));
+  assert.ok(catalog.some((entry) => entry.gameId === 'overlay-demo'));
 
-  return `${connected.name}, ${catalog.length} catalog games`;
+  return `${source.name}, ${catalog.length} packages`;
 });
 
-await check('one-click NES demo setup path', async () => {
-  await previewApi.deleteEmulatorConfig('nes');
-  await previewApi.removeGame('fusion_launcher_nes_smoke', true);
-
-  const before = await previewApi.getEmulatorStatus('nes');
-  assert.equal(before.installed, false);
-
-  const emulator = await previewApi.installEmulator('nes');
-  assert.equal(emulator.profileId, 'nes-mesen');
-
-  const download = await previewApi.startGameDownload('fusion_launcher_nes_smoke');
-  assert.equal(download.sourceKind, 'bundled');
-  assert.equal(download.torrent?.status, 'completed');
-
-  const requirements = await previewApi.checkRequirements('fusion_launcher_nes_smoke');
-  assert.equal(requirements.ready, true);
-  const setup = await previewApi.getGameSetupState('fusion_launcher_nes_smoke');
-  assert.equal(setup.profileId, 'nes-mesen');
-  assert.equal(setup.launch.status, 'ready');
-
-  const launch = await previewApi.launchGame('fusion_launcher_nes_smoke');
-  assert.equal(launch.executable, 'preview://Emulators/nes/nes-mesen/Mesen.exe');
-  assert.ok(launch.resolvedGamePath.includes('fusion_launcher_nes_smoke'));
-
-  return `${download.sourceKind} download -> ${launch.executable}`;
-});
-
-await check('user-provided showcase game import', async () => {
-  const gameId = 'star-orbit';
-  await previewApi.removeGame(gameId, true);
-  await previewApi.saveEmulatorConfig('switch', 'preview://emulators/switch.exe', '{game_path}');
-  const keys = await previewApi.importProfileSystemFile(gameId, 'switch-prod-keys', 'F:\\Fusion Launcher\\Fixtures\\prod.keys');
-  assert.equal(keys.status, 'installed');
-
-  const report = await previewApi.importGameFile(gameId, 'F:\\Fusion Launcher\\Fixtures\\star-orbit.xci');
-  assert.equal(report.status, 'installed');
-  assert.equal(report.gameId, gameId);
-  assert.ok(report.installedPath.endsWith('star-orbit.xci'));
-  assert.match(report.sha256, /^[a-f0-9]{64}$/i);
-
-  const download = await previewApi.getGameDownload(gameId);
-  assert.equal(download?.status, 'completed');
-
-  const statuses = await previewApi.getLibraryStatuses();
-  const status = statuses.find((item) => item.gameId === gameId);
-  assert.equal(status?.installed, true);
-  assert.equal(status?.systemRequirementsReady, true);
-  const setup = await previewApi.getGameSetupState(gameId);
-  assert.equal(setup.profileId, 'switch-manual');
-  assert.equal(setup.launch.status, 'ready');
-
-  const launch = await previewApi.launchGame(gameId);
-  assert.equal(launch.executable, 'preview://emulators/switch.exe');
-  assert.ok(launch.resolvedGamePath.includes('star-orbit.xci'));
-
-  return `${gameId} import -> ${launch.executable}`;
-});
-
-await check('magnet-like download pause and resume', async () => {
-  const gameId = 'forest-quest';
-  const started = await previewApi.startGameDownload(gameId);
-  assert.equal(started.sourceKind, 'magnet');
-
-  const paused = await previewApi.pauseDownload(gameId);
-  assert.equal(paused.status, 'paused');
-
-  const resumed = await previewApi.resumeDownload(gameId);
-  assert.equal(resumed.status, 'downloading');
-  assert.ok(resumed.downloadSpeedBytesPerSec > 0);
-
-  const downloads = await previewApi.listTorrentDownloads();
-  assert.ok(downloads.some((download) => download.gameId === gameId && download.status === 'downloading'));
-
-  return `${gameId} ${paused.status}->${resumed.status}`;
-});
-
-await check('health and diagnostics coverage', async () => {
-  const health = await previewApi.runHealthCheck();
-  assert.ok(health.repositories.length > 0, 'health must include repositories');
-  assert.equal(health.downloader.status, 'ready');
-  assert.ok(health.platformSetup.some((item) => item.id === 'profile:nes-mesen' && item.status === 'ready'));
-  assert.ok(health.emulators.some((item) => item.id === 'emulator:nes' && item.status === 'ready'));
-  assert.ok(health.gameFiles.some((item) => item.id === 'game:fusion_launcher_nes_smoke'));
-
-  const diagnostics = await previewApi.getDiagnosticsBundle();
-  assert.ok(diagnostics.downloads.length > 0, 'diagnostics must include downloads');
-  assert.equal(diagnostics.health.downloader.id, health.downloader.id);
-  assert.ok(diagnostics.logs.length > 0, 'diagnostics must include log excerpts');
-
-  return `${diagnostics.downloads.length} downloads in diagnostics`;
-});
-
-await check('Fusion index, isolated operations, hash trust and rollback', async () => {
+await check('isolated install, cancel, BLAKE3 trust, launch, rollback, and crash cleaning', async () => {
   fusionPreviewApi.reset();
   const source = await fusionPreviewApi.add(FUSION_PREVIEW_URL);
   const catalog = await fusionPreviewApi.catalog();
   const game = catalog.find((entry) => entry.gameId === 'coop-demo');
   assert.ok(game && !game.installed);
+
   const input = { userFiles: { base: 'preview://owned/game.bin' }, rawPaths: { base: 'game/owned.bin' }, externalWorkspaceRoot: null };
   const cancelled = fusionPreviewApi.install(source.sourceId, game.gameId, input);
   await fusionPreviewApi.cancel(source.sourceId, game.gameId);
   assert.equal((await cancelled).status, 'cancelled');
   assert.equal((await fusionPreviewApi.state(source.sourceId, game.gameId)).installed, false);
+
   assert.equal((await fusionPreviewApi.install(source.sourceId, game.gameId, input)).status, 'completed');
   const installed = await fusionPreviewApi.state(source.sourceId, game.gameId);
   assert.equal(installed.ready, false);
+
   const executable = installed.executables[0];
   await fusionPreviewApi.trust(source.sourceId, game.gameId, executable.path, executable.blake3);
   assert.equal((await fusionPreviewApi.state(source.sourceId, game.gameId)).ready, true);
+
+  const launchOp = await fusionPreviewApi.launch(source.sourceId, game.gameId);
+  assert.equal(launchOp.status, 'completed');
+
   await fusionPreviewApi.rollback(source.sourceId, game.gameId);
   assert.equal((await fusionPreviewApi.state(source.sourceId, game.gameId)).activeVersion, '1.0.0');
+
   const crash = await fusionPreviewApi.crash('preview-crash');
   assert.match(crash.report.cleanLogTail, /<WORKSPACE_ROOT>/);
   assert.equal(crash.canSend, false);
-  return `${catalog.length} compact entries, cancel -> install -> trust -> rollback`;
+  await fusionPreviewApi.discardCrash('preview-crash');
+
+  return `${catalog.length} entries, cancel -> install -> trust -> launch -> rollback`;
+});
+
+await check('save snapshot inventory, manual backup, and atomic save restore', async () => {
+  const before = await fusionPreviewApi.listSaveSnapshots('fusion-preview', 'runtime-demo');
+  assert.equal(before.snapshots.length, 2);
+
+  const backup = await fusionPreviewApi.createSaveSnapshot('fusion-preview', 'runtime-demo');
+  assert.equal(backup.status, 'completed');
+
+  const afterBackup = await fusionPreviewApi.listSaveSnapshots('fusion-preview', 'runtime-demo');
+  assert.equal(afterBackup.snapshots.length, 3);
+
+  const restore = await fusionPreviewApi.restoreSaveSnapshot(
+    'fusion-preview',
+    'runtime-demo',
+    afterBackup.snapshots[1].id,
+  );
+  assert.equal(restore.status, 'completed');
+
+  const afterRestore = await fusionPreviewApi.listSaveSnapshots('fusion-preview', 'runtime-demo');
+  assert.equal(afterRestore.snapshots.length, 4);
+
+  return `${before.snapshots.length} -> ${afterRestore.snapshots.length} snapshots (safety backup preserved)`;
+});
+
+await check('local release folder source lifecycle and v2 update/rollback', async () => {
+  const localPreview = await fusionPreviewApi.previewLocal('preview://Sources/local-release');
+  const added = await fusionPreviewApi.addLocal('preview://Sources/local-release', localPreview.sourceId, true);
+  assert.equal(added.prepareEden, true);
+
+  await fusionPreviewApi.addLocal('preview://Sources/local-release-v2', localPreview.sourceId, true);
+  const upgraded = await fusionPreviewApi.install(localPreview.sourceId, 'runtime-demo', {
+    userFiles: {},
+    rawPaths: {},
+    externalWorkspaceRoot: null
+  });
+  assert.equal(upgraded.status, 'completed');
+  assert.equal((await fusionPreviewApi.state(localPreview.sourceId, 'runtime-demo')).activeVersion, '1.2.0');
+
+  await fusionPreviewApi.rollback(localPreview.sourceId, 'runtime-demo');
+  assert.equal((await fusionPreviewApi.state(localPreview.sourceId, 'runtime-demo')).activeVersion, '1.0.0');
+
+  return `${added.localDirectory} -> v1.2.0 -> v1.0.0 rollback`;
+});
+
+await check('desktop health check and diagnostics bundle coverage', async () => {
+  const health = await fusionPreviewApi.runHealthCheck();
+  assert.ok(health.sources.length > 0, 'health must include connected sources');
+  assert.ok(health.installations.length > 0, 'health must include installed packages');
+  assert.ok(health.storage.length > 0, 'health must include storage checks');
+
+  const diagnostics = await fusionPreviewApi.getDiagnosticsBundle();
+  assert.ok(diagnostics.dataDir, 'diagnostics must include dataDir');
+  assert.ok(diagnostics.logPath, 'diagnostics must include logPath');
+  assert.ok(diagnostics.logs.length > 0, 'diagnostics must include log excerpts');
+  assert.equal(diagnostics.health.storage[0].id, health.storage[0].id);
+
+  return `${health.sources.length} source, ${health.installations.length} install, ${diagnostics.logs.length} log entries`;
 });
 
 const failed = checks.filter((item) => !item.ok);

@@ -86,7 +86,7 @@ jobs:
 
       - name: Run packaged smoke
         env:
-          FUSION_LAUNCHER_RELEASE_DIR: src-tauri/target/x86_64-pc-windows-msvc/release
+          FUSION_LAUNCHER_RELEASE_DIR: target/x86_64-pc-windows-msvc/release
         run: npm run mvp:package-smoke
 
       - name: Prepare updater release assets
@@ -97,7 +97,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           $tag = "${{ github.ref_name }}"
           $version = $tag.TrimStart("v")
-          $bundleRoot = "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis"
+          $bundleRoot = "target/x86_64-pc-windows-msvc/release/bundle/nsis"
           $assetRoot = "release-assets"
 
           New-Item -ItemType Directory -Force -Path $assetRoot | Out-Null

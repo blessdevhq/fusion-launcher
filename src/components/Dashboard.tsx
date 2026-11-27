@@ -2,154 +2,110 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { open, confirm } from '@tauri-apps/plugin-dialog';
 import { I18nProvider } from '@/components/I18nProvider';
 import { DeepLinkConfirmModal, type PendingDeepLinkRequest } from '@/components/DeepLinkConfirmModal';
-import { GameDetailsModal } from '@/components/GameDetailsModal';
 import { FusionGameDetailsModal } from '@/components/FusionGameDetailsModal';
-import { GamePortingStudioModal } from '@/components/GamePortingStudioModal';
-import { GlobalDropZone } from '@/components/GlobalDropZone';
-import { LaunchErrorModal } from '@/components/LaunchErrorModal';
 import { SettingsModal } from '@/components/SettingsModal';
 import { DownloadsScreen } from '@/components/dashboard/DownloadsScreen';
 import { HomeScreen } from '@/components/dashboard/HomeScreen';
 import { LibraryScreen } from '@/components/dashboard/LibraryScreen';
 import { TopChrome } from '@/components/dashboard/TopChrome';
-import { ACTIVE_DOWNLOAD_STATUSES } from '@/components/dashboard/constants';
 import type { BusyAction, UpdatePanelState } from '@/components/dashboard/types';
 import { composeHomeRails, cssEscape, normalizeUpdateCheckError, safeDecodeURIComponent } from '@/components/dashboard/utils';
 import { AppShell } from '@/components/shell/AppShell';
 import { collectionTargetForId, type CollectionTarget } from '@/components/shell/CockpitPanels';
 import { useGamepad } from '@/hooks/useGamepad';
-import { buildGameLibraryItems, searchAndSortLibraryItems, type GameLibraryItem, type LibraryFilter, type LibrarySort } from '@/lib/libraryStatus';
 import { api } from '@/lib/api';
 import { fusionPreviewApi } from '@/lib/fusionPreviewData';
-import { selectFusionCatalog } from '@/lib/fusionCatalog';
-import { useFusionSourceStore, isFusionOperationTerminal } from '@/stores/fusionSourceStore';
-import { fusionGameKey, type FusionOperationProgress } from '@/types/fusionSource';
-import { displayProductText } from '@/lib/brandText';
-import { isDirectGameDownload } from '@/lib/downloadActions';
 import { getUiText } from '@/lib/i18n';
-import { normalizeLaunchFailure } from '@/lib/launchErrors';
 import { isTauriRuntime } from '@/lib/runtime';
-import { loadSettings, saveSettings, type AppSettings } from '@/lib/settings';
-import { unknownSourcePrompt } from '@/lib/sourceTrust';
+import { saveSettings, type AppSettings } from '@/lib/settings';
+import {
+  buildUnifiedLibraryItems,
+  countUnifiedLibraryItems,
+  selectUnifiedLibraryItems,
+  type LibraryFilter,
+  type LibrarySort
+} from '@/lib/unifiedLibrary';
+import { useFusionSourceStore, isFusionOperationTerminal } from '@/stores/fusionSourceStore';
 import { useLauncherStore, type LauncherView } from '@/stores/launcherStore';
-import type {
-  CatalogGame,
-  DeepLinkAction,
-  DownloadProgressEvent,
-  DownloadRemovedEvent,
-  HealthReport,
-  LaunchFailure,
-  RepositoryPreview,
-  RepositorySummary
-} from '@/types/repository';
+import type { DeepLinkAction, HealthReport } from '@/types/app';
+import { fusionGameKey, type FusionCatalogEntry, type FusionOperationProgress } from '@/types/fusionSource';
 
 interface DashboardProps {
   initialSettings: AppSettings;
-  catalog: CatalogGame[];
-  repositories: RepositorySummary[];
+  initialHydrated?: boolean;
   message: string | null;
-  onDisconnectRepository: (repositoryId: string) => Promise<void>;
   onRefresh: () => Promise<void>;
 }
 
 export function Dashboard({
   initialSettings,
-  catalog,
-  repositories,
+  initialHydrated = false,
   message,
-  onDisconnectRepository,
   onRefresh
 }: DashboardProps) {
-  const storeCatalog = useLauncherStore((state) => state.catalog);
-  const storeRepositories = useLauncherStore((state) => state.repositories);
   const fusionSources = useFusionSourceStore((state) => state.sources);
-  const fusionCatalog = useLauncherStore((state) => state.fusionCatalog);
+  const fusionCatalog = useFusionSourceStore((state) => state.catalog);
   const fusionOperations = useFusionSourceStore((state) => state.operations);
-  const setFusionCatalog = useLauncherStore((state) => state.setFusionCatalog);
+  const fusionReadinessBlockers = useFusionSourceStore((state) => state.readinessBlockers);
   const setFusionSourcesAndCatalog = useFusionSourceStore((state) => state.setSourcesAndCatalog);
   const mergeFusionOperation = useFusionSourceStore((state) => state.mergeOperation);
-  const libraryStatuses = useLauncherStore((state) => state.libraryStatuses);
-  const downloads = useLauncherStore((state) => state.downloads);
+
   const settings = useLauncherStore((state) => state.settings);
   const activeView = useLauncherStore((state) => state.activeView);
   const focusedItemId = useLauncherStore((state) => state.focusedItemId);
-  const selectedGameId = useLauncherStore((state) => state.selectedGameId);
   const activityEvents = useLauncherStore((state) => state.activityEvents);
-  const setCatalog = useLauncherStore((state) => state.setCatalog);
-  const setRepositories = useLauncherStore((state) => state.setRepositories);
-  const setLibraryStatuses = useLauncherStore((state) => state.setLibraryStatuses);
-  const setDownloads = useLauncherStore((state) => state.setDownloads);
   const setSettings = useLauncherStore((state) => state.setSettings);
   const setActiveView = useLauncherStore((state) => state.setActiveView);
   const setFocusedItemId = useLauncherStore((state) => state.setFocusedItemId);
-  const setSelectedGameId = useLauncherStore((state) => state.setSelectedGameId);
-  const mergeDownloadEvent = useLauncherStore((state) => state.mergeDownloadEvent);
-  const removeDownload = useLauncherStore((state) => state.removeDownload);
   const addActivityEvent = useLauncherStore((state) => state.addActivityEvent);
 
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>('all');
+  const [libraryPlatform, setLibraryPlatform] = useState<string | null>(null);
   const [librarySearch, setLibrarySearch] = useState('');
   const [librarySort, setLibrarySort] = useState<LibrarySort>('title');
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [selectedFusionKey, setSelectedFusionKey] = useState<string | null>(null);
-  const [portingStudioOpen, setPortingStudioOpen] = useState(false);
-  const [portingStudioInitialFile, setPortingStudioInitialFile] = useState<string | undefined>(undefined);
-  const [settingsMessage, setSettingsMessage] = useState<string | null>(null);
-  const [launcherMessage, setLauncherMessage] = useState<string | null>(null);
-  const [sourceUrl, setSourceUrl] = useState('');
-  const [sourcePreview, setSourcePreview] = useState<RepositoryPreview | null>(null);
-  const [busyAction, setBusyAction] = useState<BusyAction>(null);
-  const [dataReady, setDataReady] = useState(false);
-  const [launchFailure, setLaunchFailure] = useState<LaunchFailure | null>(null);
-  const [healthReport, setHealthReport] = useState<HealthReport | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [seenNotificationKey, setSeenNotificationKey] = useState('');
+  const [selectedFusionKey, setSelectedFusionKey] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<BusyAction>(null);
+  const [launcherMessage, setLauncherMessage] = useState<string | null>(null);
+  const [healthReport, setHealthReport] = useState<HealthReport | null>(null);
+  const [dataReady, setDataReady] = useState(initialHydrated);
+  const [pendingDeepLink, setPendingDeepLink] = useState<PendingDeepLinkRequest | null>(null);
   const [updatePanel, setUpdatePanel] = useState<UpdatePanelState>({
     phase: 'idle',
     report: null,
     error: null
   });
-  const [pendingDeepLink, setPendingDeepLink] = useState<PendingDeepLinkRequest | null>(null);
-  const pendingDeepLinkRef = useRef<PendingDeepLinkRequest | null>(null);
+
+  const lastFocusedElementRef = useRef<HTMLElement | null>(null);
+  const initialHydratedRef = useRef(initialHydrated);
+  const pendingDeepLinkRef = useRef<PendingDeepLinkRequest | null>(pendingDeepLink);
   pendingDeepLinkRef.current = pendingDeepLink;
+
   const locale = settings.language;
-  const t = getUiText(locale);
+  const t = useMemo(() => getUiText(locale), [locale]);
 
   useEffect(() => {
     setSettings(initialSettings);
   }, [initialSettings, setSettings]);
 
-  useEffect(() => {
-    setCatalog(catalog);
-    setRepositories(repositories);
-  }, [catalog, repositories, setCatalog, setRepositories]);
-
   const refreshLauncherData = useCallback(async () => {
     try {
-      const [nextCatalog, nextLibraryStatuses, nextDownloads, nextRepositories, nextFusionSources, nextFusionCatalog] = await Promise.all([
-        api.getCatalog(),
-        api.getLibraryStatuses(),
-        api.listTorrentDownloads(),
-        api.listRepositories(),
+      const [nextFusionSources, nextFusionCatalog] = await Promise.all([
         api.fusionSourceList(),
         api.fusionSourceListCatalog()
       ]);
-      setCatalog(nextCatalog);
-      setLibraryStatuses(nextLibraryStatuses);
-      setDownloads(nextDownloads);
-      setRepositories(nextRepositories);
       setFusionSourcesAndCatalog(nextFusionSources, nextFusionCatalog);
-      setFusionCatalog(nextFusionCatalog);
       setLauncherMessage(null);
     } catch (error) {
       setLauncherMessage(error instanceof Error ? error.message : String(error));
     } finally {
       setDataReady(true);
     }
-  }, [setCatalog, setDownloads, setLibraryStatuses, setRepositories, setFusionSourcesAndCatalog, setFusionCatalog]);
+  }, [setFusionSourcesAndCatalog]);
 
   useEffect(() => {
     let active = true;
@@ -164,50 +120,13 @@ export function Dashboard({
   }, [mergeFusionOperation, refreshLauncherData]);
 
   useEffect(() => {
-    let cancelled = false;
-    const loadPersistedSettings = async () => {
-      try {
-        const persistedSettings = await loadSettings();
-        if (!cancelled) {
-          setSettings(persistedSettings);
-          setSettingsMessage(null);
-        }
-      } catch (error) {
-        if (!cancelled) setSettingsMessage(t.dashboard.messages.settingsLoadError(error));
-      }
-    };
-
-    void loadPersistedSettings();
-    return () => {
-      cancelled = true;
-    };
-  }, [setSettings, t]);
-
-  useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
 
   useEffect(() => {
+    if (initialHydratedRef.current) return;
     void refreshLauncherData();
-  }, [storeCatalog.length, refreshLauncherData]);
-
-  useEffect(() => {
-    if (!isTauriRuntime()) return;
-
-    let active = true;
-    const unlistenPromise = listen<DownloadProgressEvent>('download:progress', (event) => {
-      if (active) mergeDownloadEvent(event.payload);
-    });
-    const removedUnlistenPromise = listen<DownloadRemovedEvent>('download:removed', (event) => {
-      if (active) removeDownload(event.payload);
-    });
-
-    return () => {
-      active = false;
-      void unlistenPromise.then((unlisten) => unlisten());
-      void removedUnlistenPromise.then((unlisten) => unlisten());
-    };
-  }, [mergeDownloadEvent, removeDownload]);
+  }, [refreshLauncherData]);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -216,8 +135,6 @@ export function Dashboard({
     const unlistenPromise = listen<DeepLinkAction>('fusion:deep-link', async (event) => {
       if (!active) return;
       const payload = event.payload;
-
-      // Rate limit / single-modal queue: ignore new links if a confirmation modal is already active
       if (pendingDeepLinkRef.current) return;
 
       if (payload.action === 'addSource') {
@@ -230,66 +147,27 @@ export function Dashboard({
         }
 
         const requestId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `dl-${Date.now()}-${Math.random()}`;
-
         setPendingDeepLink({
           id: requestId,
           type: 'addSource',
           url,
           host,
           onConfirmSource: async () => {
-            try {
-              setSourceUrl(url);
-              const preview = await api.previewRepository(url);
-              setSourcePreview(preview);
-              setSettingsOpen(true);
-              addActivityEvent({
-                title: t.dashboard.messages.sourceChecked,
-                detail: preview.name,
-                tone: 'info'
-              });
-            } catch (error) {
-              setLauncherMessage(error instanceof Error ? error.message : String(error));
-            }
-          }
-        });
-      } else if (payload.action === 'install') {
-        const { manifest } = payload.params;
-        let host = 'Unknown';
-        try {
-          host = new URL(manifest).host;
-        } catch {
-          return;
-        }
-
-        const requestId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `dl-${Date.now()}-${Math.random()}`;
-
-        setPendingDeepLink({
-          id: requestId,
-          type: 'install',
-          url: manifest,
-          host,
-          onConfirmInstall: async (titleId: string) => {
-            try {
-              const outcome = await api.installGameFromManifest(manifest, titleId);
-              if (outcome) {
-                await refreshLauncherData();
-                addActivityEvent({
-                  title: outcome.gameId || titleId,
-                  detail: manifest,
-                  tone: 'success'
-                });
-              }
-            } catch (error) {
-              setLauncherMessage(error instanceof Error ? error.message : String(error));
-            }
+            const added = await api.fusionSourceAdd(url);
+            await refreshLauncherData();
+            addActivityEvent({
+              title: t.dashboard.messages.sourceConnected,
+              detail: added.name,
+              tone: 'success'
+            });
           }
         });
       } else if (payload.action === 'play') {
         const gameId = payload.params.gameId;
-        const exists = storeCatalog.some((g) => g.id === gameId);
-        if (exists) {
+        const entry = fusionCatalog.find((g) => g.gameId === gameId || fusionGameKey(g) === gameId);
+        if (entry) {
           setActiveView('library');
-          setSelectedGameId(gameId);
+          setSelectedFusionKey(fusionGameKey(entry));
         }
       }
     });
@@ -298,25 +176,35 @@ export function Dashboard({
       active = false;
       void unlistenPromise.then((unlisten) => unlisten());
     };
-  }, [addActivityEvent, refreshLauncherData, t]);
+  }, [addActivityEvent, fusionCatalog, refreshLauncherData, setActiveView, t.dashboard.messages.sourceConnected]);
 
-  const items = useMemo(
-    () => buildGameLibraryItems(storeCatalog, libraryStatuses, settings),
-    [libraryStatuses, settings, storeCatalog]
-  );
-  const itemsByGameId = useMemo(() => new Map(items.map((item) => [item.game.id, item])), [items]);
-  const activeDownloadsCount = useMemo(
-    () => downloads.filter((download) => ACTIVE_DOWNLOAD_STATUSES.includes(download.status)).length,
-    [downloads]
-  );
-  const selectedGame = selectedGameId ? storeCatalog.find((game) => game.id === selectedGameId) ?? null : null;
-  const selectedFusionGame = selectedFusionKey ? fusionCatalog.find((game) => fusionGameKey(game) === selectedFusionKey) ?? null : null;
-  const visibleFusionCatalog = useMemo(() => selectFusionCatalog(fusionCatalog, libraryFilter, librarySearch, librarySort, fusionOperations), [fusionCatalog, libraryFilter, librarySearch, librarySort, fusionOperations]);
+  const selectedFusionGame = selectedFusionKey
+    ? fusionCatalog.find((game) => fusionGameKey(game) === selectedFusionKey) ?? null
+    : null;
+
+  const unifiedLibraryItems = useMemo(() => {
+    const blockedKeys = new Set(
+      fusionCatalog.filter((game) => {
+        const blocked = fusionReadinessBlockers[fusionGameKey(game)];
+        return blocked && blocked.activeSnapshotId === game.activeSnapshotId;
+      }).map(fusionGameKey)
+    );
+    return buildUnifiedLibraryItems(fusionCatalog, fusionOperations, blockedKeys);
+  }, [fusionCatalog, fusionOperations, fusionReadinessBlockers]);
+
   const visibleLibraryItems = useMemo(
-    () => searchAndSortLibraryItems(items, libraryFilter, librarySearch, librarySort),
-    [items, libraryFilter, librarySearch, librarySort]
+    () => selectUnifiedLibraryItems(unifiedLibraryItems, libraryFilter, librarySearch, librarySort, libraryPlatform),
+    [unifiedLibraryItems, libraryFilter, librarySearch, librarySort, libraryPlatform]
   );
-  const homeRails = useMemo(() => composeHomeRails(items, t), [items, t]);
+
+  const homeRails = useMemo(() => composeHomeRails(unifiedLibraryItems, t), [unifiedLibraryItems, t]);
+  const unifiedCounts = useMemo(() => countUnifiedLibraryItems(unifiedLibraryItems), [unifiedLibraryItems]);
+
+  const activeOperationsCount = useMemo(
+    () => Object.values(fusionOperations).filter((op) => !isFusionOperationTerminal(op)).length,
+    [fusionOperations]
+  );
+
   const notificationAlertKey = useMemo(() => {
     const updateKey = updatePanel.phase === 'available'
       ? `update:${updatePanel.report?.version ?? 'available'}`
@@ -333,20 +221,11 @@ export function Dashboard({
   const persistSettings = async (nextSettings: AppSettings) => {
     const savedSettings = await saveSettings(nextSettings);
     setSettings(savedSettings);
-    setSettingsMessage(null);
     await refreshLauncherData();
     return savedSettings;
   };
 
-  const reloadSettings = async () => {
-    const nextSettings = await loadSettings();
-    setSettings(nextSettings);
-    setSettingsMessage(null);
-    await refreshLauncherData();
-    return nextSettings;
-  };
-
-  const runAction = async (label: string, action: () => Promise<unknown>) => {
+  const runAction = useCallback(async (label: string, action: () => Promise<unknown>) => {
     setBusyAction(label);
     setLauncherMessage(null);
     try {
@@ -357,98 +236,14 @@ export function Dashboard({
     } finally {
       setBusyAction(null);
     }
-  };
+  }, [refreshLauncherData]);
 
-  const refreshAll = async () => {
+  const refreshAll = useCallback(async () => {
     await runAction('refresh', async () => {
       await onRefresh();
       await refreshLauncherData();
     });
-  };
-
-  const disconnect = async (repositoryId: string) => {
-    await runAction(`repo:${repositoryId}`, async () => onDisconnectRepository(repositoryId));
-  };
-
-  const refreshRepository = async (repositoryId: string) => {
-    await runAction(`repo-refresh:${repositoryId}`, async () => {
-      await api.refreshRepository(repositoryId);
-      await onRefresh();
-    });
-  };
-
-  const updateSourceUrl = (value: string) => {
-    setSourceUrl(value);
-    setSourcePreview(null);
-  };
-
-  const previewRepositoryUrl = async () => {
-    const trimmedUrl = sourceUrl.trim();
-    if (!trimmedUrl) {
-      setLauncherMessage(t.dashboard.messages.sourceUrlRequired);
-      return;
-    }
-
-    await runAction('repo-preview-url', async () => {
-      const preview = await api.previewRepository(trimmedUrl);
-      setSourcePreview(preview);
-      addActivityEvent({
-        title: t.dashboard.messages.sourceChecked,
-        detail: preview.name,
-        tone: preview.hasExecutableAssets ? 'warning' : 'info'
-      });
-    });
-  };
-
-  const connectRepositoryUrl = async () => {
-    const trimmedUrl = sourceUrl.trim();
-    if (!trimmedUrl) {
-      setLauncherMessage(t.dashboard.messages.sourceUrlRequired);
-      return;
-    }
-
-    await runAction('repo-connect-url', async () => {
-      const preview = sourcePreview?.url === trimmedUrl
-        ? sourcePreview
-        : await api.previewRepository(trimmedUrl);
-      if (preview.trustLevel === 'unknown') {
-        const confirmed = window.confirm(unknownSourcePrompt(preview, locale));
-        if (!confirmed) return;
-      }
-      await api.connectRepository(trimmedUrl);
-      setSourceUrl('');
-      setSourcePreview(null);
-      addActivityEvent({
-        title: t.dashboard.messages.sourceConnected,
-        detail: preview.name,
-        tone: preview.hasExecutableAssets ? 'warning' : 'success'
-      });
-      await onRefresh();
-    });
-  };
-
-  const connectRepositoryFile = async () => {
-    if (!isTauriRuntime()) {
-      setLauncherMessage(t.dashboard.messages.localJsonDesktopOnly);
-      return;
-    }
-    await runAction('repo-file', async () => {
-      const selected = await open({
-        title: t.dashboard.messages.selectSourceJson,
-        multiple: false,
-        directory: false,
-        filters: [{ name: t.dashboard.messages.repositoryJson, extensions: ['json'] }]
-      });
-      if (typeof selected !== 'string') return;
-      const preview = await api.previewRepositoryFile(selected);
-      if (preview.trustLevel === 'unknown') {
-        const confirmed = window.confirm(unknownSourcePrompt(preview, locale));
-        if (!confirmed) return;
-      }
-      await api.connectRepositoryFile(selected);
-      await onRefresh();
-    });
-  };
+  }, [onRefresh, refreshLauncherData, runAction]);
 
   const runHealthCheck = async () => {
     await runAction('health', async () => {
@@ -473,7 +268,7 @@ export function Dashboard({
     await runAction('logs', () => api.openLogsFolder());
   };
 
-  const checkAppUpdate = async () => {
+  const checkAppUpdate = useCallback(async () => {
     setUpdatePanel((current) => ({ ...current, phase: 'checking', error: null }));
     try {
       const report = await api.checkAppUpdate();
@@ -489,9 +284,9 @@ export function Dashboard({
         error: normalizeUpdateCheckError(error)
       });
     }
-  };
+  }, []);
 
-  const installAppUpdate = async () => {
+  const installAppUpdate = useCallback(async () => {
     setUpdatePanel((current) => ({ ...current, phase: 'installing', error: null }));
     try {
       await api.installAppUpdate();
@@ -507,108 +302,31 @@ export function Dashboard({
         error: normalizeUpdateCheckError(error)
       }));
     }
-  };
+  }, []);
 
-  const installItem = async (item: GameLibraryItem) => {
-    setBusyAction(`download:${item.game.id}`);
+  const launchFusionItem = useCallback(async (game: FusionCatalogEntry) => {
+    const gameKey = fusionGameKey(game);
+    setBusyAction(`play-fusion:${gameKey}`);
     setLauncherMessage(null);
     try {
-      const result = await api.installGame(item.game.id);
-      setSettings(await loadSettings());
-      addActivityEvent({
-        title: result.status === 'ready' ? t.dashboard.messages.installComplete : t.dashboard.messages.installNeedsAttention,
-        detail: item.game.title,
-        gameId: item.game.id,
-        tone: result.status === 'ready' ? 'success' : 'warning'
-      });
-      if (result.status !== 'ready') {
-        setLauncherMessage(result.message ?? result.errorCode ?? t.dashboard.messages.installNeedsAttentionDetail);
-        setSelectedGameId(item.game.id);
-      }
-      await refreshLauncherData();
-    } catch (error) {
-      setLauncherMessage(error instanceof Error ? error.message : String(error));
-      setSelectedGameId(item.game.id);
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const launchItem = async (item: GameLibraryItem) => {
-    setBusyAction(`play:${item.game.id}`);
-    setLauncherMessage(null);
-    setLaunchFailure(null);
-    try {
-      await api.launchGame(item.game.id);
+      await api.fusionGameLaunch(game.sourceId, game.gameId);
       addActivityEvent({
         title: t.dashboard.messages.launchSent,
-        detail: item.game.title,
-        gameId: item.game.id,
+        detail: game.title,
         tone: 'success'
       });
       await refreshLauncherData();
     } catch (error) {
-      setLaunchFailure(normalizeLaunchFailure(error, item.game));
+      setLauncherMessage(error instanceof Error ? error.message : String(error));
+      setSelectedFusionKey(gameKey);
     } finally {
       setBusyAction(null);
     }
-  };
-
-  const executePrimaryAction = async (item: GameLibraryItem) => {
-    if (item.primaryAction === 'play') return launchItem(item);
-    if (item.primaryAction === 'download') return installItem(item);
-    if (item.primaryAction === 'resume' || item.primaryAction === 'retry') {
-      return runAction(`resume:${item.game.id}`, () => (
-        isDirectGameDownload(item.game, item.download)
-          ? api.startGameDownload(item.game.id)
-          : api.resumeDownload(item.game.id)
-      ));
-    }
-    setSelectedGameId(item.game.id);
-  };
-
-  const deleteDownload = async (downloadId: string) => {
-    const record = downloads.find((download) => download.gameId === downloadId);
-    const item = itemsByGameId.get(downloadId);
-    const title = item?.game.title ?? record?.displayName ?? downloadId;
-    if (!window.confirm(t.dashboard.downloads.deleteConfirm(displayProductText(title)))) return;
-    let preservedPaths: string[] = [];
-    await runAction(`delete:${downloadId}`, async () => {
-      const report = await api.removeDownload(downloadId, true);
-      removeDownload({ gameId: downloadId, attemptId: record?.attemptId });
-      preservedPaths = report.preservedPaths;
-    });
-    if (preservedPaths.length > 0) {
-      const detail = t.common.filesPreserved(preservedPaths);
-      setLauncherMessage(detail);
-      addActivityEvent({ title: displayProductText(title), detail, gameId: downloadId, tone: 'warning' });
-    }
-  };
-
-  const chooseDownloadTargetDir = async (downloadId: string) => {
-    if (!isTauriRuntime()) return `preview://Selected/Downloads/${downloadId}`;
-    const selected = await open({
-      title: 'Download to...',
-      multiple: false,
-      directory: true
-    });
-    return typeof selected === 'string' ? selected : null;
-  };
-
-  const retryDownloadTo = async (gameId: string) => {
-    const targetDir = await chooseDownloadTargetDir(gameId);
-    if (!targetDir) return;
-    const item = itemsByGameId.get(gameId);
-    const record = downloads.find((download) => download.gameId === gameId) ?? item?.download;
-    await runAction(`resume:${gameId}`, () => (
-      record?.subjectType === 'asset' || record?.magnetUri.startsWith('direct:asset:')
-        ? api.downloadAsset(gameId, targetDir)
-        : api.startGameDownload(gameId, targetDir)
-    ));
-  };
+  }, [addActivityEvent, refreshLauncherData, t.dashboard.messages.launchSent]);
 
   const openLibraryCollection = useCallback((target: CollectionTarget) => {
     setLibraryFilter(target.filter);
+    setLibraryPlatform(target.platform ?? null);
     setLibrarySearch(target.query);
     setLibrarySort(target.sort);
     setActiveView('library');
@@ -617,20 +335,29 @@ export function Dashboard({
   const focusActivate = useCallback((focusId: string) => {
     const [kind, ...rest] = focusId.split(':');
     const value = rest.join(':');
-    const encodedTail = rest[rest.length - 1] ?? '';
-    const gameId = safeDecodeURIComponent(encodedTail);
 
     if (kind === 'nav') {
       setActiveView(value as LauncherView);
       return;
     }
     if (kind === 'fusion-game') {
-      setSelectedGameId(null);
-      setSelectedFusionKey(safeDecodeURIComponent(value));
+      const key = safeDecodeURIComponent(rest[rest.length - 1] ?? '');
+      if (rest[0] === 'hero') {
+        const entry = fusionCatalog.find((game) => fusionGameKey(game) === key);
+        if (entry?.installed && entry.readyToPlay) {
+          void launchFusionItem(entry);
+          return;
+        }
+      }
+      setSelectedFusionKey(key);
       return;
     }
     if (kind === 'fusion-library') {
-      setActiveView('library'); setLibraryFilter('all'); setLibrarySearch(''); return;
+      setActiveView('library');
+      setLibraryFilter('all');
+      setLibraryPlatform(null);
+      setLibrarySearch('');
+      return;
     }
     if (kind === 'top') {
       if (value === 'refresh') void refreshAll();
@@ -644,8 +371,10 @@ export function Dashboard({
         void installAppUpdate();
       }
       if (value.startsWith('activity-event:')) {
-        if (itemsByGameId.has(gameId)) {
-          setSelectedGameId(gameId);
+        const gameKey = safeDecodeURIComponent(rest.slice(1).join(':'));
+        const entry = fusionCatalog.find((game) => fusionGameKey(game) === gameKey || game.gameId === gameKey);
+        if (entry) {
+          setSelectedFusionKey(fusionGameKey(entry));
           setNotificationsOpen(false);
         }
       }
@@ -659,94 +388,75 @@ export function Dashboard({
       setLibraryFilter(value as LibraryFilter);
       return;
     }
-    if (kind === 'action') {
-      const item = itemsByGameId.get(gameId || value);
-      if (item) void executePrimaryAction(item);
-      return;
-    }
-    if (kind === 'details' || kind === 'game') {
-      if (gameId || value) setSelectedGameId(gameId || value);
-      return;
-    }
-    if (kind === 'download-action') {
-      const [downloadAction] = rest;
-      if (!gameId) return;
-      if (downloadAction === 'pause') void runAction(`pause:${gameId}`, () => api.pauseDownload(gameId));
-      if (downloadAction === 'retry-to') void retryDownloadTo(gameId);
-      if (downloadAction === 'resume' || downloadAction === 'retry') {
-        const item = itemsByGameId.get(gameId);
-        void runAction(`resume:${gameId}`, () => (
-          isDirectGameDownload(item?.game, item?.download)
-            ? api.startGameDownload(gameId)
-            : api.resumeDownload(gameId)
-        ));
-      }
-      if (downloadAction === 'cancel') void runAction(`cancel:${gameId}`, () => api.cancelDownload(gameId));
-      if (downloadAction === 'open-folder') void runAction(`open-folder:${gameId}`, () => api.openDownloadFolder(gameId));
-      if (downloadAction === 'delete') void deleteDownload(gameId);
-      if (downloadAction === 'play') {
-        const item = itemsByGameId.get(gameId);
-        if (item) void launchItem(item);
-      }
-      return;
-    }
     if (kind === 'collection') {
       openLibraryCollection(collectionTargetForId(value));
       return;
     }
-    if (focusId === 'settings:open') {
+    if (focusId === 'settings:open' || focusId === 'home:settings') {
       setNotificationsOpen(false);
       setSettingsOpen(true);
       return;
     }
-    if (kind === 'downloads' && rest[0] === 'open') {
+    if ((kind === 'downloads' && rest[0] === 'open') || focusId === 'downloads:open') {
       setActiveView('downloads');
       return;
     }
-    if (kind === 'library' && rest[0] === 'open') {
+    if ((kind === 'library' && rest[0] === 'open') || focusId === 'library:open') {
       setActiveView('library');
       return;
     }
-    if (focusId === 'downloads:open') setActiveView('downloads');
-    if (focusId === 'library:open') setActiveView('library');
-  }, [checkAppUpdate, deleteDownload, executePrimaryAction, installAppUpdate, itemsByGameId, launchItem, openLibraryCollection, refreshAll, runAction, setActiveView, setSelectedGameId]);
+
+    const fallbackElement = document.querySelector<HTMLElement>(`[data-focus-id="${cssEscape(focusId)}"]`);
+    if (fallbackElement && !fallbackElement.hasAttribute('disabled')) {
+      fallbackElement.click();
+    }
+  }, [checkAppUpdate, fusionCatalog, installAppUpdate, launchFusionItem, openLibraryCollection, refreshAll, setActiveView]);
 
   useEffect(() => {
-    document.querySelectorAll<HTMLElement>('[data-focus-active="true"]').forEach((element) => {
-      element.removeAttribute('data-focus-active');
-    });
+    if (lastFocusedElementRef.current && lastFocusedElementRef.current.isConnected) {
+      lastFocusedElementRef.current.removeAttribute('data-focus-active');
+    }
+    lastFocusedElementRef.current = null;
 
     if (!focusedItemId) return;
-    document
-      .querySelector<HTMLElement>(`[data-focus-id="${cssEscape(focusedItemId)}"]`)
-      ?.setAttribute('data-focus-active', 'true');
-  }, [activeView, downloads.length, focusedItemId, items.length, notificationsOpen, selectedGameId, selectedFusionKey, settingsOpen]);
+    const element = document.querySelector<HTMLElement>(`[data-focus-id="${cssEscape(focusedItemId)}"]`);
+    if (element) {
+      element.setAttribute('data-focus-active', 'true');
+      lastFocusedElementRef.current = element;
+    }
+  }, [activeView, focusedItemId, fusionCatalog.length, notificationsOpen, selectedFusionKey, settingsOpen, pendingDeepLink]);
 
   useGamepad({
     focusedItemId,
     setFocusedItemId,
     onActivate: focusActivate,
     onBack: () => {
-      if (selectedFusionKey) setSelectedFusionKey(null);
+      if (pendingDeepLink) setPendingDeepLink(null);
+      else if (selectedFusionKey) setSelectedFusionKey(null);
       else if (notificationsOpen) setNotificationsOpen(false);
-      else if (selectedGameId) setSelectedGameId(null);
       else if (settingsOpen) setSettingsOpen(false);
       else setActiveView('home');
     },
     onMenu: (focusId) => {
-      const gameId = focusId?.startsWith('game:') ? safeDecodeURIComponent(focusId.split(':').at(-1) ?? '') : null;
-      if (gameId) setSelectedGameId(gameId);
+      if (focusId?.startsWith('fusion-game:')) {
+        const key = safeDecodeURIComponent(focusId.split(':').at(-1) ?? '');
+        if (key) setSelectedFusionKey(key);
+        return;
+      }
+      if (activeView === 'library') {
+        document.querySelector<HTMLInputElement>('[data-testid="library-search"]')?.focus();
+      }
     }
   });
 
-  const bannerMessage = message || settingsMessage || launcherMessage;
+  const bannerMessage = message || launcherMessage;
 
   return (
     <I18nProvider locale={locale}>
       <AppShell
         activeView={activeView}
-        repositoriesCount={storeRepositories.length + fusionSources.length}
-        activeDownloadsCount={activeDownloadsCount + Object.values(fusionOperations).filter((operation) => !isFusionOperationTerminal(operation)).length}
+        sourcesCount={fusionSources.length}
+        activeOperationsCount={activeOperationsCount}
         onNavigate={setActiveView}
         onOpenSettings={() => {
           setNotificationsOpen(false);
@@ -755,14 +465,10 @@ export function Dashboard({
         onFocus={setFocusedItemId}
       >
         <TopChrome
-          onRefresh={refreshAll}
+          onRefresh={() => void refreshAll()}
           onOpenSettings={() => {
             setNotificationsOpen(false);
             setSettingsOpen(true);
-          }}
-          onOpenPortingStudio={() => {
-            setPortingStudioInitialFile(undefined);
-            setPortingStudioOpen(true);
           }}
           onFocus={setFocusedItemId}
           refreshing={busyAction === 'refresh'}
@@ -775,17 +481,22 @@ export function Dashboard({
           onInstallAppUpdate={installAppUpdate}
           onOpenActivityEvent={(event) => {
             if (event.gameId) {
-              setSelectedGameId(event.gameId);
+              setSelectedFusionKey(event.gameId);
               setNotificationsOpen(false);
             }
           }}
-          games={items}
-          onSelectGame={(gameId) => setSelectedGameId(gameId)}
+          games={unifiedLibraryItems}
+          onSelectFusionGame={(game) => setSelectedFusionKey(fusionGameKey(game))}
           onNavigateToLibrary={(query) => {
-            if (query !== undefined) setLibrarySearch(query);
+            if (query !== undefined) {
+              setLibrarySearch(query);
+              setLibraryFilter('all');
+              setLibraryPlatform(null);
+            }
             setActiveView('library');
           }}
         />
+
         {bannerMessage && <div className="rh-banner select-text break-words">{bannerMessage}</div>}
 
         {activeView === 'home' && (
@@ -793,130 +504,65 @@ export function Dashboard({
             loading={!dataReady}
             heroItem={homeRails.heroItem}
             rails={homeRails.rails}
-            collectionItems={items}
+            collectionCounts={unifiedCounts}
             busyAction={busyAction}
-            onPrimaryAction={(item) => void executePrimaryAction(item)}
-            onOpenDetails={(game) => setSelectedGameId(game.id)}
+            onOpenFusion={(game) => setSelectedFusionKey(fusionGameKey(game))}
+            onLaunchFusion={(game) => void launchFusionItem(game)}
             onOpenCollection={openLibraryCollection}
             onOpenSettings={() => setSettingsOpen(true)}
             onFocus={setFocusedItemId}
             fusionCount={fusionCatalog.length}
-            onOpenFusionLibrary={() => { setActiveView('library'); setLibraryFilter('all'); setLibrarySearch(''); }}
+            onOpenFusionLibrary={() => {
+              setActiveView('library');
+              setLibraryFilter('all');
+              setLibraryPlatform(null);
+              setLibrarySearch('');
+            }}
           />
         )}
 
         {activeView === 'library' && (
           <LibraryScreen
             items={visibleLibraryItems}
-            allItems={items}
-            totalCount={items.length}
+            allItems={unifiedLibraryItems}
             filter={libraryFilter}
+            platform={libraryPlatform}
             query={librarySearch}
             sort={librarySort}
-            busyAction={busyAction}
-            onFilterChange={setLibraryFilter}
             onQueryChange={setLibrarySearch}
             onSortChange={setLibrarySort}
             onOpenCollection={openLibraryCollection}
-            onPrimaryAction={(item) => void executePrimaryAction(item)}
-            onOpenDetails={(game) => setSelectedGameId(game.id)}
+            onOpenFusion={(game) => setSelectedFusionKey(fusionGameKey(game))}
             onFocus={setFocusedItemId}
-            fusionEntries={visibleFusionCatalog}
-            allFusionEntries={fusionCatalog}
-            fusionOperations={fusionOperations}
-            onOpenFusion={(game) => { setSelectedGameId(null); setSelectedFusionKey(fusionGameKey(game)); }}
           />
         )}
 
         {activeView === 'downloads' && (
           <DownloadsScreen
-            downloads={downloads}
             fusionOperations={fusionOperations}
             fusionGames={fusionCatalog}
-            onOpenFusion={(game) => { setSelectedGameId(null); setSelectedFusionKey(fusionGameKey(game)); }}
-            itemsByGameId={itemsByGameId}
-            busyAction={busyAction}
-            onOpenDetails={(game) => setSelectedGameId(game.id)}
-            onPause={(gameId) => runAction(`pause:${gameId}`, () => api.pauseDownload(gameId))}
-            onResume={(gameId) => {
-              const item = itemsByGameId.get(gameId);
-              const record = downloads.find((download) => download.gameId === gameId) ?? item?.download;
-              return runAction(`resume:${gameId}`, () => (
-                record?.subjectType === 'asset' || record?.magnetUri.startsWith('direct:asset:')
-                  ? api.downloadAsset(gameId)
-                  : isDirectGameDownload(item?.game, record)
-                  ? api.startGameDownload(gameId)
-                  : api.resumeDownload(gameId)
-              ));
-            }}
-            onResumeTo={retryDownloadTo}
-            onCancel={(gameId) => runAction(`cancel:${gameId}`, () => api.cancelDownload(gameId))}
-            onOpenFolder={(gameId) => runAction(`open-folder:${gameId}`, () => api.openDownloadFolder(gameId))}
-            onDeleteFiles={deleteDownload}
-            onPlay={(item) => void launchItem(item)}
+            onOpenFusion={(game) => setSelectedFusionKey(fusionGameKey(game))}
             onFocus={setFocusedItemId}
           />
         )}
 
-        {selectedFusionGame && <FusionGameDetailsModal game={selectedFusionGame} onClose={() => setSelectedFusionKey(null)} onRefresh={refreshLauncherData} />}
-
-        {selectedGame && !selectedFusionGame && (
-          <GameDetailsModal
-            game={selectedGame}
-            settings={settings}
-            onOpenSettings={() => {
-              setSelectedGameId(null);
-              setSettingsOpen(true);
-            }}
-            onClose={() => setSelectedGameId(null)}
-            onRefresh={async () => {
-              await refreshLauncherData();
-              setSettings(await loadSettings());
-              await onRefresh();
-            }}
-          />
-        )}
-
-        {launchFailure && (
-          <LaunchErrorModal
-            failure={launchFailure}
-            onClose={() => setLaunchFailure(null)}
-            onOpenSettings={() => {
-              setLaunchFailure(null);
-              setSettingsOpen(true);
-            }}
-            onOpenDetails={() => {
-              if (launchFailure.gameId) setSelectedGameId(launchFailure.gameId);
-              setLaunchFailure(null);
-            }}
-            onRetryDownload={() => {
-              const item = launchFailure.gameId ? itemsByGameId.get(launchFailure.gameId) : null;
-              setLaunchFailure(null);
-              if (item) void installItem(item);
-            }}
+        {selectedFusionGame && (
+          <FusionGameDetailsModal
+            game={selectedFusionGame}
+            onClose={() => setSelectedFusionKey(null)}
+            onRefresh={refreshLauncherData}
           />
         )}
 
         {settingsOpen && (
           <SettingsModal
             settings={settings}
-            repositories={storeRepositories}
-            downloads={downloads}
             busyAction={busyAction}
             healthReport={healthReport}
             updatePanel={updatePanel}
-            sourceUrl={sourceUrl}
-            sourcePreview={sourcePreview}
             onClose={() => setSettingsOpen(false)}
             onSave={persistSettings}
-            onReloadSettings={reloadSettings}
-            onSourceUrlChange={updateSourceUrl}
-            onPreviewRepositoryUrl={previewRepositoryUrl}
-            onConnectRepositoryUrl={connectRepositoryUrl}
-            onConnectRepositoryFile={connectRepositoryFile}
-            onDisconnect={disconnect}
-            onRefreshRepository={refreshRepository}
-            onManifestInstalled={refreshLauncherData}
+            onSourcesChanged={refreshLauncherData}
             onRunHealth={runHealthCheck}
             onCopyDiagnostics={copyDiagnostics}
             onOpenLogs={openLogs}
@@ -929,36 +575,6 @@ export function Dashboard({
           <DeepLinkConfirmModal
             request={pendingDeepLink}
             onClose={() => setPendingDeepLink(null)}
-          />
-        )}
-
-        <GlobalDropZone
-          catalog={storeCatalog}
-          selectedGameId={selectedGameId}
-          onRefresh={async () => {
-            await refreshLauncherData();
-            await onRefresh();
-          }}
-          onSelectGame={(gameId) => setSelectedGameId(gameId)}
-          onActivityEvent={addActivityEvent}
-          onMessage={setLauncherMessage}
-          onOpenPortingStudio={(filePath) => {
-            setPortingStudioInitialFile(filePath);
-            setPortingStudioOpen(true);
-          }}
-        />
-
-        {portingStudioOpen && (
-          <GamePortingStudioModal
-            initialFilePath={portingStudioInitialFile}
-            onClose={() => {
-              setPortingStudioOpen(false);
-              setPortingStudioInitialFile(undefined);
-            }}
-            onGameAdded={async () => {
-              await refreshLauncherData();
-              await onRefresh();
-            }}
           />
         )}
       </AppShell>

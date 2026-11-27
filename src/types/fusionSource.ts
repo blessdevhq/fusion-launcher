@@ -1,5 +1,3 @@
-import type { CatalogGame, RepositoryPreview, RepositorySummary } from './repository.ts';
-
 /** IPC models stay separate from the snake_case publisher manifest. */
 export interface FusionError {
   code: string;
@@ -8,6 +6,8 @@ export interface FusionError {
 }
 
 export interface FusionSourcePreview {
+  /** Host-owned location, supplied only by the local-directory IPC flow. */
+  localDirectory?: string | null;
   sourceId: string;
   name: string;
   url: string;
@@ -17,6 +17,7 @@ export interface FusionSourcePreview {
 }
 
 export interface FusionSourceSummary extends Omit<FusionSourcePreview, 'signatureVerified'> {
+  prepareEden?: boolean;
   refreshedAt: string;
 }
 
@@ -30,18 +31,15 @@ export interface FusionCatalogEntry {
   installed: boolean;
   activeVersion: string | null;
   updateAvailable: boolean;
+  platform: string | null;
+  coverUrl: string | null;
+  activeSnapshotId: string | null;
+  /** Configuration/trust readiness; launching still performs the full integrity guard. */
+  readyToPlay: boolean;
 }
 
-export type CatalogEntry =
-  | { kind: 'legacy'; game: CatalogGame }
-  | { kind: 'fusion_source'; game: FusionCatalogEntry };
-
-export type SourcePreview =
-  | { kind: 'legacy'; source: RepositoryPreview }
-  | { kind: 'fusion_source'; source: FusionSourcePreview };
-export type SourceSummary =
-  | { kind: 'legacy'; source: RepositorySummary }
-  | { kind: 'fusion_source'; source: FusionSourceSummary };
+export type SourcePreview = { kind: 'fusion_source'; source: FusionSourcePreview };
+export type SourceSummary = { kind: 'fusion_source'; source: FusionSourceSummary };
 
 export type FusionRuntimeChannel = 'pinned' | 'dynamic';
 export interface FusionGameOptions {
@@ -51,15 +49,30 @@ export interface FusionGameOptions {
 
 export interface FusionAddon {
   id: string;
+  title: string | null;
+  description: string | null;
   kind: string;
   enabled: boolean;
 }
 
 export interface FusionUserLayer {
   layerId: string;
+  title?: string | null;
+  optional?: boolean;
   instructions: string | null;
   archive: string;
   rawPathRequired: boolean;
+}
+
+export interface FusionLocalLayer {
+  layerId: string;
+  title?: string | null;
+  store: 'steam' | 'gog' | 'epic' | 'manual';
+  appId: string | null;
+  localPlacement: 'require_same_volume' | 'workspace_on_base_volume' | 'cross_volume_fallback';
+  currentPath: string | null;
+  suggestedPaths: string[];
+  autoDiscoverable: boolean;
 }
 
 export interface FusionExecutableTrust {
@@ -82,14 +95,33 @@ export interface FusionGameState {
   activeSnapshotId: string | null;
   rollbackAvailable: boolean;
   options: FusionGameOptions;
+  appliedOptions: FusionGameOptions | null;
+  defaultRuntimeChannel: FusionRuntimeChannel | null;
+  externalWorkspaceRoot: string | null;
   addons: FusionAddon[];
   runtimeChannels: FusionRuntimeChannel[];
   userLayers: FusionUserLayer[];
+  localLayers?: FusionLocalLayer[];
+  suggestedWorkspaceRoots?: string[];
   executables: FusionExecutableTrust[];
   blockers: FusionError[];
   warnings: string[];
   operation: FusionOperationProgress | null;
   crashReportIds: string[];
+  crashReports: FusionCrashSummary[];
+}
+
+export interface FusionSaveSnapshotInventory {
+  snapshots: { id: string; createdAt: string; fileCount: number; totalBytes: number }[];
+  skippedCount: number;
+  hasMore: boolean;
+}
+
+export interface FusionCrashSummary {
+  reportId: string;
+  createdAt: string;
+  exitCode: number | null;
+  crashSignatureHash: string | null;
 }
 
 export interface FusionOperationProgress {
@@ -110,6 +142,7 @@ export interface FusionOperationProgress {
 
 export interface FusionInstallInput {
   userFiles: Record<string, string>;
+  localPaths?: Record<string, string>;
   rawPaths: Record<string, string>;
   externalWorkspaceRoot: string | null;
 }
@@ -130,7 +163,7 @@ export interface FusionCrashReport {
 
 export interface FusionSanitizedCrashReport {
   schemaVersion: string;
-  game: { sourceId: string; gameId: string };
+  game: { sourceId: string; packageId?: string; gameId?: string };
   layerHashes: Record<string, string>;
   runtime: { channel: FusionRuntimeChannel; version: string; executableBlake3: string } | null;
   enabledAddons: string[];
@@ -148,11 +181,4 @@ export function fusionErrorMessage(error: unknown): string {
     return error.message;
   }
   return String(error);
-}
-
-export function combineCatalog(legacy: CatalogGame[], fusion: FusionCatalogEntry[]): CatalogEntry[] {
-  return [
-    ...legacy.map((game): CatalogEntry => ({ kind: 'legacy', game })),
-    ...fusion.map((game): CatalogEntry => ({ kind: 'fusion_source', game }))
-  ];
 }

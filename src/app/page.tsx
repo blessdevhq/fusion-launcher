@@ -8,45 +8,40 @@ import { api } from '@/lib/api';
 import { useFusionSourceStore } from '@/stores/fusionSourceStore';
 import { useLauncherStore } from '@/stores/launcherStore';
 import { DEFAULT_SETTINGS, loadSettings, type AppSettings } from '@/lib/settings';
-import type { CatalogGame, OnboardingState, RepositorySummary } from '@/types/repository';
 
 export default function HomePage() {
-  const [repositories, setRepositories] = useState<RepositorySummary[]>([]);
-  const [catalog, setCatalog] = useState<CatalogGame[]>([]);
-  const [onboardingState, setOnboardingState] = useState<OnboardingState | null>(null);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState<string | null>(null);
+  const [inOnboarding, setInOnboarding] = useState(false);
+
   const fusionSources = useFusionSourceStore((state) => state.sources);
+  const fusionCatalog = useFusionSourceStore((state) => state.catalog);
+
+  const syncFusionData = useCallback(async () => {
+    const [nextSettings, nextFusionSources, nextFusionCatalog] = await Promise.all([
+      loadSettings().catch(() => DEFAULT_SETTINGS),
+      api.fusionSourceList(),
+      api.fusionSourceListCatalog()
+    ]);
+    setSettings(nextSettings);
+    useLauncherStore.getState().setSettings(nextSettings);
+    useFusionSourceStore.getState().setSourcesAndCatalog(nextFusionSources, nextFusionCatalog);
+    return nextFusionSources;
+  }, []);
 
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      await api.repairLibrary();
-      const [nextRepositories, nextCatalog, nextOnboardingState, nextSettings, nextFusionSources, nextFusionCatalog] = await Promise.all([
-        api.listRepositories(),
-        api.getCatalog(),
-        api.getOnboardingState(),
-        loadSettings().catch(() => DEFAULT_SETTINGS),
-        api.fusionSourceList(),
-        api.fusionSourceListCatalog()
-      ]);
-      setRepositories(nextRepositories);
-      setCatalog(nextCatalog);
-      setOnboardingState(nextOnboardingState);
-      setSettings(nextSettings);
-      useFusionSourceStore.getState().setSourcesAndCatalog(nextFusionSources, nextFusionCatalog);
-      useLauncherStore.getState().setFusionCatalog(nextFusionCatalog);
+      const nextFusionSources = await syncFusionData();
+      setInOnboarding(nextFusionSources.length === 0);
       setMessage(null);
     } catch (error) {
-      setRepositories([]);
-      setCatalog([]);
-      setOnboardingState(null);
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [syncFusionData]);
 
   useEffect(() => {
     reload();
@@ -55,11 +50,6 @@ export default function HomePage() {
   useEffect(() => {
     document.documentElement.lang = settings.language;
   }, [settings.language]);
-
-  const disconnectRepository = async (repositoryId: string) => {
-    await api.disconnectRepository(repositoryId);
-    await reload();
-  };
 
   if (loading) {
     return (
@@ -73,19 +63,19 @@ export default function HomePage() {
     );
   }
 
-  // First run shows onboarding only until a source is connected. Metadata and
-  // emulator setup are no longer gates here: the emulator installs on demand
-  // when a game is installed, and metadata is configured in Settings.
-  if (repositories.length === 0 && fusionSources.length === 0) {
+  if (inOnboarding) {
     return (
       <I18nProvider locale={settings.language}>
         <OnboardingWizard
-          state={onboardingState}
-          catalog={catalog}
+          sourcesCount={fusionSources.length}
+          catalogCount={fusionCatalog.length}
           settings={settings}
           initialMessage={message}
           onSettingsChange={setSettings}
-          onReload={reload}
+          onSyncSources={async () => {
+            await syncFusionData();
+          }}
+          onComplete={reload}
         />
       </I18nProvider>
     );
@@ -94,10 +84,8 @@ export default function HomePage() {
   return (
     <Dashboard
       initialSettings={settings}
-      catalog={catalog}
-      repositories={repositories}
+      initialHydrated={message === null}
       message={message}
-      onDisconnectRepository={disconnectRepository}
       onRefresh={reload}
     />
   );

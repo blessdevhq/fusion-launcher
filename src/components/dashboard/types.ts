@@ -1,4 +1,4 @@
-import type { UpdateCheckError, UpdateCheckReport } from '@/types/repository';
+import type { UpdateCheckError, UpdateCheckReport } from '@/types/app';
 
 export type BusyAction = string | null;
 export type UpdatePanelPhase = 'idle' | 'checking' | 'up-to-date' | 'available' | 'installing' | 'error';

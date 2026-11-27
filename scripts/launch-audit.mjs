@@ -146,7 +146,7 @@ async function walk(dir, files = []) {
     const filePath = path.join(dir, entry.name);
     const relative = rel(filePath);
     if (entry.isDirectory()) {
-      if (['.git', '.next', '.npm-cache', 'node_modules', 'out'].includes(entry.name)) continue;
+      if (['.git', '.next', '.npm-cache', 'node_modules', 'out', 'target'].includes(entry.name)) continue;
       if (relative.startsWith('src-tauri/target')) continue;
       await walk(filePath, files);
       continue;

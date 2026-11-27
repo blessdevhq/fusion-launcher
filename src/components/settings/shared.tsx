@@ -1,10 +1,9 @@
 import { Download, Loader2, RefreshCcw } from 'lucide-react';
 import { useI18n } from '@/components/I18nProvider';
 import { updateErrorText } from '@/lib/i18n';
-import type { EmulatorDraftTone } from '@/lib/settingsModalState';
-import type { HealthCheckItem } from '@/types/repository';
+import type { HealthCheckItem } from '@/types/app';
 import type { UpdatePanelState } from './types';
-import { healthStatusLabel, healthToneClass, statusToneClass } from './utils';
+import { healthStatusLabel, healthToneClass, statusToneClass, type StatusChipTone } from './utils';
 
 export function UpdateCheckPanel({
   state,
@@ -85,7 +84,7 @@ export function HealthGroup({ title, items }: { title: string; items: HealthChec
   );
 }
 
-export function StatusChip({ tone, label }: { tone: EmulatorDraftTone; label: string }) {
+export function StatusChip({ tone, label }: { tone: StatusChipTone; label: string }) {
   return (
     <span className={`shrink-0 rounded-lg border px-2 py-1 text-[10px] font-semibold ${statusToneClass(tone)}`}>
       {label}

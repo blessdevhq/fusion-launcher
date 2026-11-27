@@ -1,6 +1,7 @@
 import type { Locale, UiText } from '@/lib/i18n';
-import type { EmulatorDraftTone } from '@/lib/settingsModalState';
 import type { SettingsSection, UpdatePanelPhase } from './types';
+
+export type StatusChipTone = 'valid' | 'missing' | 'invalid' | 'unsaved' | 'neutral';
 
 export function sectionTitle(section: SettingsSection, t: UiText) {
   return t.settings.sections[section];
@@ -10,7 +11,7 @@ export function updatePhaseLabel(phase: UpdatePanelPhase, t: UiText) {
   return t.settings.updatePhase[phase];
 }
 
-export function statusToneClass(tone: EmulatorDraftTone) {
+export function statusToneClass(tone: StatusChipTone) {
   if (tone === 'valid') return 'border-emerald-200/[0.24] bg-emerald-200/10 text-emerald-100';
   if (tone === 'missing') return 'border-amber-200/[0.24] bg-amber-200/10 text-amber-100';
   if (tone === 'invalid') return 'border-red-200/[0.24] bg-red-200/10 text-red-100';
@@ -36,17 +37,6 @@ export function formatDateTime(timestamp: string, locale: Locale) {
   const date = new Date(timestamp);
   if (Number.isNaN(date.getTime())) return timestamp;
   return date.toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' });
-}
-
-export function shortHash(value: string) {
-  if (value.length <= 16) return value;
-  return `${value.slice(0, 8)}...${value.slice(-8)}`;
-}
-
-export function trustBadgeClass(trustLevel: string) {
-  if (trustLevel === 'official') return 'border-emerald-300/[0.24] bg-emerald-300/10 text-emerald-100';
-  if (trustLevel === 'community') return 'border-fusion-accent/[0.24] bg-fusion-accent/10 text-fusion-accent';
-  return 'border-amber-300/[0.24] bg-amber-300/10 text-amber-100';
 }
 
 export function getFocusableElements(container: HTMLElement | null): HTMLElement[] {

@@ -42,13 +42,21 @@ async function assertFile(filePath, label) {
   }
 }
 
+import { accessSync } from 'node:fs';
+
 function resolveReleaseDir() {
   const configured = process.env.FUSION_LAUNCHER_RELEASE_DIR?.trim() || process.env.RETROHYDRA_RELEASE_DIR?.trim();
   if (configured) {
     return path.resolve(root, configured);
   }
 
-  return path.join(root, 'src-tauri', 'target', 'release');
+  const workspaceTarget = path.join(root, 'target', 'release');
+  try {
+    accessSync(workspaceTarget);
+    return workspaceTarget;
+  } catch {
+    return path.join(root, 'src-tauri', 'target', 'release');
+  }
 }
 
 async function resolveBinaryPath(releaseDir) {

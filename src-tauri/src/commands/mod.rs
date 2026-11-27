@@ -1,63 +1,82 @@
-use std::collections::HashSet;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
-use std::time::Duration;
 
 use chrono::Utc;
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter, State};
-use url::Url;
+use serde::Serialize;
+use tauri::State;
 
-use crate::builtin_demo;
-use crate::downloads::{destination_for_source, file_name_for_source, hash_file};
-use crate::game_files;
+use crate::fusion_source::service::FusionStorage;
 use crate::logging;
-use crate::schema::{
-    AssetView, CatalogGameView, DiagnosticsBundle, DiagnosticsPaths, DownloadRecord,
-    EmulatorConfig, GameDownloadStartReport, GameSetupEmulatorState, GameSetupGameFileState,
-    GameSetupLaunchState, GameSetupState, GameSetupSystemFileState, HealthCheckItem, HealthReport,
-    ImportAssetFileReport, ImportGameFileReport, InstallTarget, LibraryGameStatus,
-    LibraryScrapeStatus, ManualGameMetadataInput, OnboardingState, PlatformSetupProfile,
-    ProfileEmulatorConfig, ProfileEmulatorRemovalReport, ProfileSystemFileRequirement,
-    RepositoryGame, RepositoryMetadata, RepositoryPreview, RepositorySchema, RepositorySummary,
-    RequirementItem, RequirementsReport, ScrapeCandidate, ScrapeStateView, ScreenScraperStatus,
-    SourceUri, SteamGridDbStatus, TorrentDownloadRecord, TrustedExecutable,
-};
-use crate::security::{validate_platform, validate_repository_schema, validate_repository_url};
-use crate::setup_profiles;
+use crate::storage::fusion_source::SqliteFusionStorage;
 use crate::storage::RepositoryStore;
 use crate::AppState;
 
 pub mod fusion_source;
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RepairLibraryReport {
-    pub repaired: bool,
-    pub repository_id: Option<String>,
-    pub removed_paths: Vec<String>,
-}
-
-include!("reports.rs");
-include!("setup_helpers.rs");
-include!("status_helpers.rs");
-include!("import_helpers.rs");
-include!("repository_helpers.rs");
-include!("runtime_helpers.rs");
-include!("diagnostics_helpers.rs");
-include!("shared.rs");
-include!("library.rs");
-include!("metadata.rs");
-include!("setup.rs");
-include!("emulators.rs");
-include!("downloads.rs");
 include!("settings.rs");
 include!("diagnostics.rs");
-include!("porting.rs");
 include!("smoke.rs");
 
+pub(super) fn lock_store<'a>(
+    state: &'a State<'_, AppState>,
+) -> Result<std::sync::MutexGuard<'a, RepositoryStore>, String> {
+    lock_app_store(state)
+}
+
+pub(super) fn lock_app_store(
+    state: &AppState,
+) -> Result<std::sync::MutexGuard<'_, RepositoryStore>, String> {
+    state
+        .store
+        .lock()
+        .map_err(|_| "Repository store lock is poisoned.".to_string())
+}
+
+pub(super) fn library_root_for_app_state(state: &AppState) -> PathBuf {
+    lock_app_store(state)
+        .ok()
+        .and_then(|store| store.get_config("library_root").ok().flatten())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state.local_data_dir.clone())
+}
+
+pub(super) fn open_path(path: &Path) -> Result<(), String> {
+    if !path.exists() {
+        return Err(format!("Path does not exist: {}", path.display()));
+    }
+    #[cfg(windows)]
+    {
+        Command::new("explorer")
+            .arg(path)
+            .spawn()
+            .map_err(|error| format!("Failed to open {}: {error}", path.display()))?;
+    }
+    #[cfg(not(windows))]
+    {
+        Command::new("xdg-open")
+            .arg(path)
+            .spawn()
+            .map_err(|error| format!("Failed to open {}: {error}", path.display()))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn parse_deep_link(uri: String) -> Result<crate::deep_link::DeepLinkAction, String> {
+    crate::deep_link::parse_deep_link(&uri)
+}
+
+#[tauri::command]
+pub fn register_deep_link_protocol() -> Result<(), String> {
+    crate::deep_link::register_windows_protocol()
+}
+
 #[cfg(test)]
-mod tests;
+mod tests {
+    #[test]
+    fn package_smoke_runs_fusion_source_lifecycle() {
+        let dir = tempfile::tempdir().unwrap();
+        super::run_package_smoke(dir.path()).unwrap();
+    }
+}

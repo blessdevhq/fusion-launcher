@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { en, getUiText, normalizeLocale, ru } from './i18n.ts';
-import { launchFailureView } from './launchErrors.ts';
-import { sourceTrustLabel, unknownSourcePrompt } from './sourceTrust.ts';
 
 describe('i18n dictionaries', () => {
   it('normalizes invalid locales to English', () => {
@@ -22,37 +20,17 @@ describe('i18n dictionaries', () => {
     assert.equal(getUiText('ru').actions.Install, 'Установить');
   });
 
-  it('renders settings chrome in the selected language', () => {
-    assert.equal(getUiText('en').settings.sections.metadata, 'Metadata');
-    assert.equal(getUiText('en').settings.messages.saveSuccess, 'Settings saved. Emulator readiness has been updated.');
-    assert.equal(getUiText('ru').settings.sections.metadata, 'Метаданные');
-    assert.equal(getUiText('ru').settings.messages.saveSuccess, 'Настройки сохранены. Готовность эмуляторов обновлена.');
-  });
-
-  it('renders source trust prompts in both languages', () => {
-    assert.equal(sourceTrustLabel('official', 'en'), 'Official source');
-    assert.equal(sourceTrustLabel('official', 'ru'), 'Официальный источник');
-    assert.match(unknownSourcePrompt(sourceFixture, 'en'), /Connect user source/);
-    assert.match(unknownSourcePrompt(sourceFixture, 'ru'), /Подключить пользовательский источник/);
-  });
-
-  it('renders launch error views in both languages', () => {
-    const failure = {
-      kind: 'EmulatorNotConfigured',
-      assets: []
-    } as const;
-
-    assert.equal(launchFailureView(failure, 'en').title, 'Emulator is not configured');
-    assert.equal(launchFailureView(failure, 'ru').title, 'Эмулятор не настроен');
+  it('renders Fusion settings and Windows beta onboarding chrome in both languages', () => {
+    assert.equal(getUiText('en').settings.sections.sources, 'Sources');
+    assert.equal(getUiText('ru').settings.sections.sources, 'Источники');
+    assert.equal(getUiText('en').settings.messages.saveSuccess, 'Settings saved.');
+    assert.equal(getUiText('ru').settings.messages.saveSuccess, 'Настройки сохранены.');
+    assert.match(getUiText('en').brand.tagline, /Windows/);
+    assert.match(getUiText('ru').brand.tagline, /Windows/);
+    assert.equal(getUiText('en').onboarding.steps.source, 'Source');
+    assert.equal(getUiText('ru').onboarding.steps.source, 'Источник');
   });
 });
-
-const sourceFixture = {
-  name: 'Community Repo',
-  url: 'https://example.com/repo.json',
-  catalogCount: 2,
-  systemFileCount: 1
-};
 
 function flattenKeys(value: unknown, prefix = ''): string[] {
   if (!value || typeof value !== 'object') return [];

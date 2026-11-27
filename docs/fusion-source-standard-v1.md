@@ -1,14 +1,29 @@
 # Fusion Source Standard v1.0: core contracts and implementation
 
-`src-tauri/src/fusion_source` contains pure parsing, normalization, validation,
-capability negotiation and declarative planning. Stage 1 performs no downloads,
-filesystem projection, process execution, database writes or IPC calls. Existing
-source formats continue through their existing pipelines.
+`crates/fusion-source-core` (re-exported by the desktop host as
+`fusion_launcher_lib::fusion_source`) contains pure parsing, normalization,
+validation, capability negotiation, declarative planning, CAS storage, workspace
+assembly, save/data persistence, HTTPS/BitTorrent delivery adapters, and
+process supervision with **zero Tauri dependencies**. Stage 1 performs no
+downloads, filesystem projection, process execution, database writes or IPC
+calls. The desktop host adds SQLite bindings, libtorrent sidecar launching,
+and Tauri IPC wrappers without modifying protocol rules.
 
 ## Wire format and normalization
 
-External source and game JSON uses `snake_case` and schema version `1.0`.
-`SourceIndex` contains compact game metadata, manifest URLs and manifest BLAKE3
+External source and package JSON uses `snake_case` and schema version `1.0`.
+The finalized domain-neutral v1.0 contracts use `SourceIndex.packages`
+(`SourcePackageEntry`), `PackageManifest`, `QualifiedPackageId` (`package_id` in
+canonical JSON), `PersistenceSpec.data_paths`, optional `platform`, optional
+`cover_url`, and optional `metadata` (`BTreeMap<String, Value>`, up to 256
+non-empty keys). For compatibility with draft v1.0 indices, recipes, and
+persisted snapshots, deserializers also accept serde aliases `games`,
+`saves_paths`, and `gameId`, and Rust type aliases `SourceGameEntry`,
+`GameManifest`, `CanonicalGameManifest`, and `QualifiedGameId`.
+During manifest inheritance (`extends`), child `metadata` entries are merged
+over parent keys, while absent `metadata` maps are omitted from canonical
+serialization.
+`SourceIndex` contains compact package metadata, manifest URLs and manifest BLAKE3
 digests. Parsing an index does not load its game manifests. The source's optional
 Ed25519 public key requires a valid source-index signature in Stage 5B. Signature
 verification belongs to the fetcher and precedes normalization; the upcaster
@@ -18,6 +33,25 @@ it into the upcaster; this stage validates digest syntax, not file contents.
 `user_provided` sources may declare `archive: "zip"` or `"seven_zip"` for imported
 containers; omission defaults to `"raw"`. Imports and downloads use the same
 read-only extraction contract.
+
+Optional presentation metadata stays within schema version `1.0`: a game
+manifest and compact source-index game entry may contain an HTTPS `cover_url`,
+and an index entry may include `platform`. Layers may include plain-text
+`title` (input alias `name`) and `description`; the UI formats the layer ID when
+no title is provided. The packer preserves these fields. They remain part of the
+original signed index or raw manifest bytes; they never authorize executable
+trust. New optional canonical fields are omitted when absent, preserving the
+serialized manifest hashes of existing workspace snapshots.
+
+Catalog readiness is enriched in batched local metadata reads: persisted
+snapshot/checksum/identity checks, installed-snapshot capability support, exact
+critical-file trust records, and absence of an active operation. Cached current
+manifest metadata can fill missing platform/cover fields without resolving or
+fetching a manifest for every card. This is a display hint: the launch guard
+still verifies current critical bytes and holds its file locks before execution.
+The state DTO separately exposes applied snapshot options, the manifest runtime
+default, recorded workspace placement, and sanitized crash summaries. Existing
+option, crash-preview and exact-digest trust commands retain their contracts.
 
 The canonical manifest is the only input to negotiation and planning. The v1.0
 upcaster normalizes values and resolves `extends` against caller-provided
@@ -77,15 +111,16 @@ choice. The current production registry advertises parsing, planning and the
 implemented Stage 2 local adapters; tests use an explicit hypothetical registry
 to exercise future adapters without claiming that they are implemented.
 
-Fixtures under `src-tauri/src/fusion_source/fixtures` cover Switch/Zelda shared
+Fixtures under `crates/fusion-source-core/src/fixtures` cover Switch/Zelda shared
 user files and shader cache, a fictional PS5/Azimuth/shadPS4 layered setup with
-xdelta and a Nightly provider, and a Cyberpunk/Minecraft coop graph extending a
-locally located base. Product names are scenario metadata, not compatibility
+xdelta and a Nightly provider, Cyberpunk/Minecraft coop extending a locally
+located base, as well as unit tests for domain-neutral portable non-game tools. Product names are scenario metadata, not compatibility
 claims. All commercial bases, keys and firmware are user-provided. Remote URLs
 use `example.org` for fictional runtime/mod artifacts; digest values are test
 placeholders and are not usable release manifests.
 
-Run the module tests with `cargo test fusion_source --lib` from `src-tauri`.
+Run the core crate tests with `cargo test -p fusion-source-core` or across the
+entire Cargo workspace with `cargo test --workspace`.
 
 ## Stage 2: local assembly and save persistence
 
@@ -153,6 +188,24 @@ which save through temp-file + rename may have replaced a single-file hardlink.
 Reconciliation streams the latest file into the persistent slot atomically.
 Save backups complete before new binary activation. Binary rollback retains
 current save data and never restores an old save backup implicitly.
+
+For an installed game, **Local save backups → Create local backup** copies the
+game's managed saves on demand. Close the game before creating or restoring a
+copy. Fusion holds the same workspace lease used for launch and update, reads
+the active save bindings and lists the copy only after it is complete. Creating
+a backup does not overwrite live saves, switch the installed version or upload
+files.
+
+Restoring a save backup (**Local save backups → Restore**) validates the selected
+backup's metadata and backed-up files before mutating live data, automatically
+creates a safety backup of any current managed saves, restores files and
+directories into the persistent save slots, and rebinds the active workspace.
+Neither backup nor restore switches the installed binary version or uploads
+files.
+
+Creating a backup does not require the installed game payloads in the content
+cache. Fusion still checks the active snapshot's ownership and save bindings;
+launch and update keep their existing payload checks.
 
 Built-in JSON and TOML templates place path/string variables inside double-quoted
 strings, with escaping applied for the target syntax. Numeric display values and

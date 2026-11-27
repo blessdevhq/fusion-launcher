@@ -5,6 +5,7 @@ out/
 .next/
 .tmp/
 release/
+/target/
 src-tauri/target/
 *.log
 *.tsbuildinfo

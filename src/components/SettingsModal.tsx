@@ -1,49 +1,32 @@
 'use client';
 
-import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { listen } from '@tauri-apps/api/event';
+import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
-import { Activity, DatabaseZap, Gamepad2, HardDrive, Link2, Loader2, RefreshCcw, Save, Settings, SlidersHorizontal, X } from 'lucide-react';
+import { Activity, HardDrive, Link2, Loader2, RefreshCcw, Save, Settings, SlidersHorizontal, X } from 'lucide-react';
 import { useI18n } from '@/components/I18nProvider';
 import { DiagnosticsSection } from '@/components/settings/DiagnosticsSection';
-import { EmulatorsSection } from '@/components/settings/EmulatorsSection';
 import { GeneralSection } from '@/components/settings/GeneralSection';
-import { MetadataSection } from '@/components/settings/MetadataSection';
 import { MetricLine } from '@/components/settings/shared';
 import { SourcesSection } from '@/components/settings/SourcesSection';
-import { useFusionSourceStore } from '@/stores/fusionSourceStore';
 import { StorageSection } from '@/components/settings/StorageSection';
 import type { BusyAction, BusyState, SettingsSection, UpdatePanelState } from '@/components/settings/types';
 import { getFocusableElements, sectionTitle } from '@/components/settings/utils';
 import { UpdatesSection } from '@/components/settings/UpdatesSection';
 import { api } from '@/lib/api';
 import { isTauriRuntime } from '@/lib/runtime';
-import { getEmulatorPath, type AppSettings } from '@/lib/settings';
-import { getUiText, type Locale } from '@/lib/i18n';
-import { countConfiguredEmulators, getEmulatorDraftState, hasEmulatorDraftChanges } from '@/lib/settingsModalState';
-import { EMULATOR_MANAGER_PLATFORMS, PLATFORM_LABELS } from '@/types/platform';
-import type { InstallProgressEvent } from '@/types/emulatorProfile';
-import type { HealthReport, LibraryScrapeProgressEvent, PlatformSetupProfile, RepositoryPreview, RepositorySummary, ScreenScraperStatus, SteamGridDbStatus, TorrentDownloadRecord } from '@/types/repository';
+import { type AppSettings } from '@/lib/settings';
+import { getUiText } from '@/lib/i18n';
+import { isFusionOperationTerminal, useFusionSourceStore } from '@/stores/fusionSourceStore';
+import type { HealthReport } from '@/types/app';
 
 interface SettingsModalProps {
   settings: AppSettings;
-  repositories: RepositorySummary[];
-  downloads: TorrentDownloadRecord[];
   busyAction: BusyAction;
   healthReport: HealthReport | null;
   updatePanel: UpdatePanelState;
-  sourceUrl: string;
-  sourcePreview: RepositoryPreview | null;
   onClose: () => void;
   onSave: (settings: AppSettings) => Promise<AppSettings>;
-  onReloadSettings: () => Promise<AppSettings>;
-  onSourceUrlChange: (value: string) => void;
-  onPreviewRepositoryUrl: () => Promise<void>;
-  onConnectRepositoryUrl: () => Promise<void>;
-  onConnectRepositoryFile: () => Promise<void>;
-  onDisconnect: (repositoryId: string) => Promise<void>;
-  onRefreshRepository: (repositoryId: string) => Promise<void>;
-  onManifestInstalled: () => Promise<void>;
+  onSourcesChanged: () => Promise<void>;
   onRunHealth: () => Promise<void>;
   onCopyDiagnostics: () => Promise<void>;
   onOpenLogs: () => Promise<void>;
@@ -52,67 +35,43 @@ interface SettingsModalProps {
 }
 
 const SECTIONS: Array<{ id: SettingsSection; icon: typeof Settings }> = [
-  { id: 'general', icon: SlidersHorizontal },
-  { id: 'emulators', icon: Gamepad2 },
-  { id: 'metadata', icon: DatabaseZap },
   { id: 'sources', icon: Link2 },
   { id: 'storage', icon: HardDrive },
   { id: 'diagnostics', icon: Activity },
-  { id: 'updates', icon: RefreshCcw }
+  { id: 'updates', icon: RefreshCcw },
+  { id: 'general', icon: SlidersHorizontal }
 ];
 
 export function SettingsModal({
   settings,
-  repositories,
-  downloads,
   busyAction,
   healthReport,
   updatePanel,
-  sourceUrl,
-  sourcePreview,
   onClose,
   onSave,
-  onReloadSettings,
-  onSourceUrlChange,
-  onPreviewRepositoryUrl,
-  onConnectRepositoryUrl,
-  onConnectRepositoryFile,
-  onDisconnect,
-  onRefreshRepository,
-  onManifestInstalled,
+  onSourcesChanged,
   onRunHealth,
   onCopyDiagnostics,
   onOpenLogs,
   onCheckAppUpdate,
   onInstallAppUpdate
 }: SettingsModalProps) {
-  const { locale, t } = useI18n();
-  const fusionSourcesCount = useFusionSourceStore((state) => state.sources.length);
+  const { t } = useI18n();
+  const fusionSources = useFusionSourceStore((state) => state.sources);
+  const fusionCatalog = useFusionSourceStore((state) => state.catalog);
+  const fusionOperations = useFusionSourceStore((state) => state.operations);
+
   const [savedSettings, setSavedSettings] = useState<AppSettings>(settings);
   const [draftSettings, setDraftSettings] = useState<AppSettings>(settings);
-  const [activeSection, setActiveSection] = useState<SettingsSection>('emulators');
-  const [activeProfileId, setActiveProfileId] = useState('nes-mesen');
+  const [activeSection, setActiveSection] = useState<SettingsSection>('sources');
   const [busy, setBusy] = useState<BusyState>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [emulatorProgressByProfileId, setEmulatorProgressByProfileId] = useState<Record<string, InstallProgressEvent | undefined>>({});
   const [libraryRoot, setLibraryRoot] = useState('');
   const [savedLibraryRoot, setSavedLibraryRoot] = useState('');
-  const [profiles, setProfiles] = useState<PlatformSetupProfile[]>([]);
   const [appDataDir, setAppDataDir] = useState('');
   const [logPath, setLogPath] = useState('');
-  const [scraperStatus, setScraperStatus] = useState<ScreenScraperStatus | null>(null);
-  const [scraperSsid, setScraperSsid] = useState('');
-  const [scraperPassword, setScraperPassword] = useState('');
-  const [scraperRegion, setScraperRegion] = useState('auto');
-  const [metadataBusy, setMetadataBusy] = useState(false);
-  const [steamgriddbStatus, setSteamgriddbStatus] = useState<SteamGridDbStatus | null>(null);
-  const [steamgriddbKey, setSteamgriddbKey] = useState('');
-  const [steamgriddbBusy, setSteamgriddbBusy] = useState(false);
-  const [batchBusy, setBatchBusy] = useState(false);
-  const [batchProgress, setBatchProgress] = useState<LibraryScrapeProgressEvent | null>(null);
   const modalRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
-  const activeEmulatorInstallRef = useRef<string | null>(null);
 
   useEffect(() => {
     setSavedSettings(settings);
@@ -133,22 +92,14 @@ export function SettingsModal({
     let cancelled = false;
     Promise.all([
       api.getLibraryRoot(),
-      api.listPlatformSetupProfiles(),
-      api.getDiagnosticsPaths(),
-      api.getScreenscraperStatus(),
-      api.getSteamgriddbStatus()
+      api.getDiagnosticsPaths()
     ])
-      .then(([libraryFolder, setupProfiles, diagnostics, metadataStatus, steamMetadataStatus]) => {
+      .then(([libraryFolder, diagnostics]) => {
         if (cancelled) return;
         setLibraryRoot(libraryFolder);
         setSavedLibraryRoot(libraryFolder);
-        setProfiles(setupProfiles);
         setAppDataDir(diagnostics.dataDir);
         setLogPath(diagnostics.logPath);
-        setScraperStatus(metadataStatus);
-        setScraperSsid(metadataStatus.ssid ?? '');
-        setScraperRegion(metadataStatus.region ?? 'auto');
-        setSteamgriddbStatus(steamMetadataStatus);
       })
       .catch((error) => {
         if (!cancelled) setMessage(t.settings.messages.loadDetailsError(error));
@@ -159,97 +110,11 @@ export function SettingsModal({
     };
   }, []);
 
-  useEffect(() => {
-    if (!isTauriRuntime()) return undefined;
-    let cleanup: (() => void) | null = null;
-    const unlistenPromise = listen<LibraryScrapeProgressEvent>('scrape:batch', (event) => {
-      const progress = event.payload;
-      setBatchProgress(progress);
-      setSteamgriddbStatus((current) => current
-        ? {
-            ...current,
-            pendingBatch: Math.max(progress.total - progress.done, 0),
-            batchRunning: progress.done < progress.total
-          }
-        : current);
-    });
-    void unlistenPromise.then((unlisten) => {
-      cleanup = unlisten;
-    });
-    return () => {
-      if (cleanup) cleanup();
-      else void unlistenPromise.then((unlisten) => unlisten());
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isTauriRuntime()) return undefined;
-    let cleanup: (() => void) | null = null;
-    const unlistenPromise = listen<InstallProgressEvent>('install:progress', (event) => {
-      const profileId = activeEmulatorInstallRef.current;
-      const progress = event.payload;
-      if (!profileId || progress.gameId) return;
-      setEmulatorProgressByProfileId((current) => ({
-        ...current,
-        [profileId]: progress
-      }));
-    });
-    void unlistenPromise.then((unlisten) => {
-      cleanup = unlisten;
-    });
-    return () => {
-      if (cleanup) cleanup();
-      else void unlistenPromise.then((unlisten) => unlisten());
-    };
-  }, []);
-
-  const configuredCount = countConfiguredEmulators(draftSettings);
-  const readyCount = useMemo(() => (
-    EMULATOR_MANAGER_PLATFORMS.filter((platform) => (
-      getEmulatorDraftState(draftSettings, savedSettings, platform, locale).tone === 'valid'
-    )).length
-  ), [draftSettings, locale, savedSettings]);
-  const changedEmulators = hasEmulatorDraftChanges(draftSettings, savedSettings);
   const changedStorage = libraryRoot.trim() !== savedLibraryRoot.trim();
   const changedLanguage = draftSettings.language !== savedSettings.language;
-  const hasUnsavedChanges = changedEmulators || changedStorage || changedLanguage;
-  const activeDownloadsCount = downloads.filter((download) => (
-    download.status === 'resolving' || download.status === 'downloading' || download.status === 'cancelling'
-  )).length;
-
-  const refreshSettingsFromBackend = async () => {
-    const nextSettings = await onReloadSettings();
-    setSavedSettings(nextSettings);
-    setDraftSettings(nextSettings);
-    return nextSettings;
-  };
-
-  const installProfileEmulator = async (profile: PlatformSetupProfile, targetDir?: string) => {
-    setBusy(`install:${profile.id}`);
-    setActiveProfileId(profile.id);
-    activeEmulatorInstallRef.current = profile.id;
-    setEmulatorProgressByProfileId((current) => ({
-      ...current,
-      [profile.id]: {
-        gameId: '',
-        stage: 'emulator',
-        message: t.installProgress.emulator,
-        percent: 5
-      }
-    }));
-    setMessage(null);
-    try {
-      await api.installProfileEmulator(profile.id, targetDir);
-      await refreshSettingsFromBackend();
-      setMessage(t.settings.emulators.installSuccess(profile.emulator.emulatorName));
-    } catch (error) {
-      setMessage(t.settings.emulators.installError(profile.emulator.emulatorName, error));
-    } finally {
-      activeEmulatorInstallRef.current = null;
-      setEmulatorProgressByProfileId((current) => ({ ...current, [profile.id]: undefined }));
-      setBusy(null);
-    }
-  };
+  const hasUnsavedChanges = changedStorage || changedLanguage;
+  const activeOperationsCount = Object.values(fusionOperations)
+    .filter((operation) => !isFusionOperationTerminal(operation)).length;
 
   const browseLibraryRoot = async () => {
     if (!isTauriRuntime()) return;
@@ -262,158 +127,6 @@ export function SettingsModal({
     if (typeof selected !== 'string') return;
     setLibraryRoot(selected);
     setMessage(null);
-  };
-
-  const installProfileEmulatorTo = async (profile: PlatformSetupProfile) => {
-    const selected = isTauriRuntime()
-      ? await open({
-        title: `Download ${profile.emulator.emulatorName} to...`,
-        multiple: false,
-        directory: true
-      })
-      : `preview://Selected/Emulators/${profile.id}`;
-    if (typeof selected !== 'string') return;
-    await installProfileEmulator(profile, selected);
-  };
-
-  const selectProfileEmulator = async (profile: PlatformSetupProfile) => {
-    setBusy(`select:${profile.id}`);
-    setActiveProfileId(profile.id);
-    setMessage(null);
-    try {
-      if (!isTauriRuntime()) {
-        const previewPath = `preview://Emulators/${profile.platform}/${profile.id}/${profile.emulator.executableName ?? `${profile.platform}.exe`}`;
-        await api.selectProfileEmulator(profile.id, previewPath);
-        await refreshSettingsFromBackend();
-        setMessage(t.settings.emulators.selectSuccess(profile.emulator.emulatorName));
-        return;
-      }
-
-      const currentPath = getEmulatorPath(draftSettings, profile.platform);
-      const selected = await open({
-        title: t.settings.emulators.pickerTitle(PLATFORM_LABELS[profile.platform]),
-        multiple: false,
-        directory: false,
-        defaultPath: currentPath || undefined,
-        filters: [
-          {
-            name: t.settings.emulators.windowsExecutable,
-            extensions: ['exe']
-          }
-        ]
-      });
-
-      if (typeof selected === 'string') {
-        await api.selectProfileEmulator(profile.id, selected);
-        await refreshSettingsFromBackend();
-        setMessage(t.settings.emulators.selectSuccess(profile.emulator.emulatorName));
-      }
-    } catch (error) {
-      setMessage(t.settings.emulators.selectError(profile.emulator.emulatorName, error));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const removeProfileEmulator = async (profile: PlatformSetupProfile) => {
-    const confirmMessage = profile.emulator.installMode === 'downloadable'
-      ? t.settings.emulators.removeManagedConfirm(profile.emulator.emulatorName, PLATFORM_LABELS[profile.platform])
-      : t.settings.emulators.forgetManualConfirm(profile.emulator.emulatorName, PLATFORM_LABELS[profile.platform]);
-    if (!window.confirm(confirmMessage)) return;
-
-    setBusy(`remove:${profile.id}`);
-    setActiveProfileId(profile.id);
-    setMessage(null);
-    try {
-      await api.removeProfileEmulator(profile.id);
-      await refreshSettingsFromBackend();
-      setMessage(t.settings.emulators.removeSuccess(profile.emulator.emulatorName));
-    } catch (error) {
-      setMessage(t.settings.emulators.removeError(profile.emulator.emulatorName, error));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const openProfileFolder = async (profile: PlatformSetupProfile) => {
-    setBusy(`open:${profile.id}`);
-    setActiveProfileId(profile.id);
-    setMessage(null);
-    try {
-      await api.openEmulatorFolder(profile.platform);
-    } catch (error) {
-      setMessage(t.settings.emulators.openFolderError(profile.emulator.emulatorName, error));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const saveMetadataSettings = async () => {
-    setMetadataBusy(true);
-    setMessage(null);
-    try {
-      const nextStatus = await api.saveScreenscraperCredentials(scraperSsid, scraperPassword, scraperRegion);
-      setScraperStatus(nextStatus);
-      setScraperSsid(nextStatus.ssid ?? scraperSsid.trim());
-      setScraperRegion(nextStatus.region ?? 'auto');
-      setScraperPassword('');
-      setMessage('ScreenScraper metadata settings saved.');
-    } catch (error) {
-      setMessage(`Failed to save ScreenScraper settings: ${error}`);
-    } finally {
-      setMetadataBusy(false);
-    }
-  };
-
-  const saveSteamgriddbSettings = async () => {
-    setSteamgriddbBusy(true);
-    setMessage(null);
-    try {
-      const nextStatus = await api.saveSteamgriddbKey(steamgriddbKey);
-      setSteamgriddbStatus(nextStatus);
-      setSteamgriddbKey('');
-      setMessage('SteamGridDB artwork settings saved.');
-    } catch (error) {
-      setMessage(`Failed to save SteamGridDB settings: ${error}`);
-    } finally {
-      setSteamgriddbBusy(false);
-    }
-  };
-
-  const startLibraryScrape = async () => {
-    setBatchBusy(true);
-    setMessage(null);
-    setBatchProgress(null);
-    try {
-      const status = await api.scrapeLibrary();
-      const nextStatus = await api.getSteamgriddbStatus();
-      setSteamgriddbStatus({
-        ...nextStatus,
-        pendingBatch: status.pending,
-        batchRunning: status.running
-      });
-      setMessage(status.pending > 0 ? 'Library metadata scrape started.' : 'No installed games are queued for metadata scraping.');
-    } catch (error) {
-      setMessage(`Failed to start library scrape: ${error}`);
-    } finally {
-      setBatchBusy(false);
-    }
-  };
-
-  const cancelLibraryScrape = async () => {
-    setBatchBusy(true);
-    setMessage(null);
-    try {
-      const status = await api.cancelLibraryScrape();
-      setSteamgriddbStatus((current) => current
-        ? { ...current, pendingBatch: status.pending, batchRunning: status.running }
-        : current);
-      setMessage('Library metadata scrape cancellation requested.');
-    } catch (error) {
-      setMessage(`Failed to cancel library scrape: ${error}`);
-    } finally {
-      setBatchBusy(false);
-    }
   };
 
   const save = async (event: FormEvent<HTMLFormElement>) => {
@@ -440,6 +153,7 @@ export function SettingsModal({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    event.stopPropagation();
     if (event.key === 'Escape') {
       event.preventDefault();
       onClose();
@@ -508,9 +222,8 @@ export function SettingsModal({
           <div className="mt-auto border-t border-white/10 pt-5">
             <div className="text-xs font-semibold text-white/[0.42]">{t.settings.readiness.title}</div>
             <div className="mt-3 grid gap-2 text-xs text-white/[0.54]">
-              <MetricLine label={t.settings.readiness.configured} value={`${configuredCount}/${EMULATOR_MANAGER_PLATFORMS.length}`} />
-              <MetricLine label={t.settings.readiness.ready} value={`${readyCount}/${EMULATOR_MANAGER_PLATFORMS.length}`} />
-              <MetricLine label={t.settings.readiness.sources} value={String(repositories.length + fusionSourcesCount)} />
+              <MetricLine label={t.settings.readiness.sources} value={String(fusionSources.length)} />
+              <MetricLine label={t.settings.readiness.packages} value={String(fusionCatalog.length)} />
               <MetricLine label={t.settings.readiness.unsaved} value={hasUnsavedChanges ? t.common.yes : t.common.no} />
             </div>
           </div>
@@ -559,10 +272,9 @@ export function SettingsModal({
           <div className="min-h-0 flex-1 overscroll-contain overflow-y-auto bg-fusion-bg px-5 py-5 [scrollbar-gutter:stable] md:px-7" data-testid={`settings-modal-${activeSection}`}>
             {activeSection === 'general' && (
               <GeneralSection
-                configuredCount={configuredCount}
-                readyCount={readyCount}
-                repositoriesCount={repositories.length + fusionSourcesCount}
-                activeDownloadsCount={activeDownloadsCount}
+                sourcesCount={fusionSources.length}
+                catalogCount={fusionCatalog.length}
+                activeOperationsCount={activeOperationsCount}
                 updatePhase={updatePanel.phase}
                 healthReport={healthReport}
                 hasUnsavedChanges={hasUnsavedChanges}
@@ -576,59 +288,8 @@ export function SettingsModal({
               />
             )}
 
-            {activeSection === 'emulators' && (
-              <EmulatorsSection
-                settings={draftSettings}
-                profiles={profiles}
-                activeProfileId={activeProfileId}
-                busy={busy}
-                progressByProfileId={emulatorProgressByProfileId}
-                onFocusProfile={setActiveProfileId}
-                onInstall={installProfileEmulator}
-                onInstallTo={installProfileEmulatorTo}
-                onSelect={selectProfileEmulator}
-                onRemove={removeProfileEmulator}
-                onOpenFolder={openProfileFolder}
-              />
-            )}
-
-            {activeSection === 'metadata' && (
-              <MetadataSection
-                status={scraperStatus}
-                ssid={scraperSsid}
-                password={scraperPassword}
-                region={scraperRegion}
-                busy={metadataBusy}
-                steamStatus={steamgriddbStatus}
-                steamKey={steamgriddbKey}
-                steamBusy={steamgriddbBusy}
-                batchBusy={batchBusy}
-                batchProgress={batchProgress}
-                onSsidChange={setScraperSsid}
-                onPasswordChange={setScraperPassword}
-                onRegionChange={setScraperRegion}
-                onSave={saveMetadataSettings}
-                onSteamKeyChange={setSteamgriddbKey}
-                onSaveSteam={saveSteamgriddbSettings}
-                onScrapeLibrary={startLibraryScrape}
-                onCancelLibraryScrape={cancelLibraryScrape}
-              />
-            )}
-
             {activeSection === 'sources' && (
-              <SourcesSection
-                repositories={repositories}
-                busyAction={busyAction}
-                sourceUrl={sourceUrl}
-                sourcePreview={sourcePreview}
-                onSourceUrlChange={onSourceUrlChange}
-                onPreviewRepositoryUrl={onPreviewRepositoryUrl}
-                onConnectRepositoryUrl={onConnectRepositoryUrl}
-                onConnectRepositoryFile={onConnectRepositoryFile}
-                onRefreshRepository={onRefreshRepository}
-                onDisconnect={onDisconnect}
-                onManifestInstalled={onManifestInstalled}
-              />
+              <SourcesSection onSourcesChanged={onSourcesChanged} />
             )}
 
             {activeSection === 'storage' && (
@@ -647,7 +308,6 @@ export function SettingsModal({
 
             {activeSection === 'diagnostics' && (
               <DiagnosticsSection
-                profiles={profiles}
                 health={healthReport}
                 busyAction={busyAction}
                 onRunHealth={onRunHealth}

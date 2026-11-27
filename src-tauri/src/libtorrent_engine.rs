@@ -33,6 +33,25 @@ use tauri_plugin_shell::ShellExt;
 
 use crate::torrent_engine::{EngineArtifactLayout, EngineTorrentStats, TorrentEngine};
 
+pub(crate) async fn probe_sidecar_adapter(
+    app: AppHandle,
+    library_root: PathBuf,
+) -> Result<
+    crate::fusion_source::adapters::torrent::LibtorrentSidecarAdapter,
+    crate::fusion_source::FusionError,
+> {
+    let engine = Arc::new(LibtorrentEngine::new(app));
+    engine.probe_artifact().await.map_err(|message| {
+        crate::fusion_source::FusionError::new(crate::fusion_source::ErrorCode::Network, message)
+    })?;
+    Ok(
+        crate::fusion_source::adapters::torrent::LibtorrentSidecarAdapter::with_engine(
+            engine,
+            library_root,
+        ),
+    )
+}
+
 /// Name of the bundled sidecar binary (Tauri `externalBin`, resolved per target
 /// triple at runtime).
 const SIDECAR_NAME: &str = "fusion-torrent";
@@ -481,6 +500,7 @@ pub fn safe_to_delete(dir: &Path, library_root: &Path) -> SafeDeleteOutcome {
 enum SidecarLauncher {
     App(AppHandle),
     #[cfg(all(test, windows))]
+    #[allow(dead_code)]
     Executable(PathBuf),
 }
 
@@ -555,6 +575,7 @@ impl LibtorrentEngine {
 
     /// Native acceptance uses the production process/job path without a GUI.
     #[cfg(all(test, windows))]
+    #[allow(dead_code)]
     pub(crate) fn with_test_executable(executable: PathBuf) -> Self {
         Self {
             launcher: SidecarLauncher::Executable(executable),
@@ -562,14 +583,6 @@ impl LibtorrentEngine {
             torrents: Arc::new(Mutex::new(HashMap::new())),
             path_operations: Mutex::new(HashMap::new()),
         }
-    }
-
-    #[cfg(all(test, windows))]
-    pub(crate) fn test_stderr(&self, id: usize) -> Vec<String> {
-        self.lock()
-            .ok()
-            .and_then(|entries| entries.get(&id).map(|entry| entry.recent_stderr.clone()))
-            .unwrap_or_default()
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, HashMap<usize, TorrentEntry>>, String> {

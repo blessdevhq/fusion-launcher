@@ -171,7 +171,9 @@ if (hasPyInstaller) {
     'Cargo'
   );
 
-  const built = path.join(root, 'src-tauri', 'target', 'release', `fusion-torrent${exeSuffix}`);
+  const workspaceBuilt = path.join(root, 'target', 'release', `fusion-torrent${exeSuffix}`);
+  const crateBuilt = path.join(root, 'src-tauri', 'target', 'release', `fusion-torrent${exeSuffix}`);
+  const built = existsSync(workspaceBuilt) ? workspaceBuilt : crateBuilt;
   if (!existsSync(built)) {
     throw new Error(`Cargo did not produce the expected binary: ${built}`);
   }
