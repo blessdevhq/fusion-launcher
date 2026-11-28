@@ -2,6 +2,8 @@
 
 The unified `fusion` binary exposes domain-neutral Fusion Source v1.0 authoring (`init`, `keygen`, `inspect`, `pin`, `pin-github`, `pack`), clean-install verification (`test`, `verify`), and static GitHub Pages publication (`publish`) over the same shared `fusion-source-core` engine used by Fusion Launcher.
 
+See the [bilingual author quickstart](authoring-quickstart.md) and the [local game + mod template](../examples/templates/local-game-mod/README.md). Set the final `base_url` in the recipe **before** packing; `publish` does not rewrite signed URLs or upload to GitHub.
+
 ## Build
 
 ```powershell
@@ -63,7 +65,7 @@ fusion publish --source-dir ./my-source/dist --out ./my-source/site --public-url
 
 ## Reference Sources
 
-Three complete, legal, offline-testable reference Sources live under [`examples/reference-sources/`](../examples/reference-sources/README.md):
+Three offline-testable recipes live under [`examples/reference-sources/`](../examples/reference-sources/README.md). Executable fixtures are placeholders, not launchable software or playable content:
 
 1. [`01-portable-ai-tool`](../examples/reference-sources/01-portable-ai-tool/README.md) — Domain-neutral portable AI / non-game tool (`packages`, `metadata`, optional addon layer, `config_templates`, and isolated `workspace/userdata` + `workspace/models`).
 2. [`02-steam-modpack`](../examples/reference-sources/02-steam-modpack/README.md) — Non-destructive community modpack over a user-owned Steam/GOG/Epic install via `local_locator`, `writable_copy_paths`, INI `config_templates`, and `data_paths` isolation.

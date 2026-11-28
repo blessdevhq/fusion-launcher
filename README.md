@@ -4,7 +4,7 @@
 
 ![Fusion Launcher key visual](public/fusion/hero-key-visual.png)
 
-**Status:** active Windows preview (`v0.4.0`) transitioning to the open **Fusion Source v1.0** architecture.
+**Status:** Windows preview; the next public beta requires [release acceptance](docs/release-checklist.md).
 **Repository:** [blessdevhq/fusion-launcher](https://github.com/blessdevhq/fusion-launcher)
 
 **Fusion** (distributed on Windows as **Fusion Launcher**) is an open platform for packaging, distributing, installing, updating, and running **layered software builds, modpacks, fan PC ports, recompilations, translations, and portable tool/AI bundles** on the open **Fusion Source v1.0** standard.
@@ -13,10 +13,10 @@ Built with Next.js 15, Tauri 2, Rust, and local-first SQLite storage.
 
 ## Two Modes on One Open Core (`fusion-source-core`)
 
-Fusion Launcher, the upcoming Fusion Studio, and the standalone CLI run on the same open Rust engine (`src-tauri/src/fusion_source/`, extracting to the `fusion-source-core` crate):
+Fusion Launcher, Fusion Studio, and the standalone CLI share the Rust workspace crate [`fusion-source-core`](crates/fusion-source-core/).
 
 - **Fusion Launcher** *(Windows preview)*: connect direct HTTPS or local Sources, install layered packages with immutable BLAKE3 CAS deduplication, keep user saves/data isolated outside replaceable workspace snapshots, approve critical executables by exact BLAKE3 hash, and roll back cleanly between versions.
-- **Fusion Studio** *(planned — Stage 6)*: author mode built strictly as a GUI wrapper over the exact same public core API and CLI (`fusion init / pack / test / publish`) — drop a build folder, inspect layers and entrypoints, sign with an Ed25519 key (with clear key-storage and backup guidance), test inside a clean isolated environment, and publish anywhere.
+- **Fusion Studio** *(Stage 6 preview in integration; not in the public release)*: desktop authoring over the same engine as `fusion init / pack / test / publish`. Use the CLI for the workflow below; native Studio and hosted-publication acceptance remain open.
 
 **Initial focus:** empowering creators of fan builds, PC ports, recompilations, translations, and modpacks layered non-destructively over users' existing games (Steam, GOG, Epic, or user-owned dumps), while keeping the underlying protocol completely domain-neutral for portable apps and AI toolkits.
 
@@ -30,14 +30,12 @@ Fusion Launcher, the upcoming Fusion Studio, and the standalone CLI run on the s
 
 ## Current Status & Roadmap
 
-`v0.4.0` is a transition release where the **Fusion Source** engine (`src-tauri/src/fusion_source/`, `fusion-packer`, `fusion-local`) is live and running alongside the legacy retro-catalog UI. Development follows a 6-stage roadmap:
+Development branch status (not a promise about the currently downloadable installer):
 
-1. **Stage 1:** Extract `fusion-source-core` into a Cargo workspace crate + finalize domain-neutral `v1.0` contracts (`PackageManifest`, `package_id`, `QualifiedPackageId`, `data_paths`, optional `metadata`).
-2. **Stage 2:** Audit technical dependencies and completely remove the legacy retro-catalog/emulator-profile engine and duplicate UI/stores.
-3. **Stage 3:** Complete core lifecycle workflows (`Save / Data Restore`, `Easy Setup`, resilient install/update/rollback/error recovery).
-4. **Stage 4:** Unified CLI (`fusion init`, `fusion pack`, `fusion test`, `fusion publish`) on top of `fusion-source-core`.
-5. **Stage 5:** Ship three open reference Sources (portable non-game/AI tool → modpack over Steam/GOG/Epic → fan PC port/recompilation).
-6. **Stage 6:** Build the `Fusion Studio` GUI mode over the shared core and CLI.
+1. **Stages 1–3 implemented:** standalone core, removal of the legacy retro-catalog engine, and Fusion Source install/update/rollback, Easy Setup and save restore.
+2. **Stages 4–5 implemented:** unified CLI and [three reference recipes](examples/reference-sources/README.md) with test-only placeholders, not playable packages.
+3. **Stage 6 preview:** desktop authoring screens over the shared core; see the [author quickstart](docs/authoring-quickstart.md).
+4. **Public beta gate:** independently verify the installer, signed updater and an actual hosted author-to-player workflow before promotion.
 
 ## Legal & Content Model
 
@@ -50,11 +48,12 @@ Fusion is content-neutral open infrastructure. The Fusion project, repository, a
 ## Documentation & Authoring
 
 - [Fusion Source Standard v1.0](docs/fusion-source-standard-v1.md) — wire contracts, BLAKE3 CAS invariants, capability negotiation, persistence, and process supervision.
+- [Author quickstart](docs/authoring-quickstart.md) and [unified `fusion` CLI](docs/fusion-cli.md).
 - [Fusion Packer CLI](docs/fusion-packer.md) — authoring, inspecting, building, and Ed25519-signing Sources (`fusion-packer`).
 - [Fusion Local Host](docs/fusion-local.md) — running offline/local Fusion Sources (`fusion-local`).
 - [MVP Windows install checklist](docs/mvp-windows-install.md) & [Release checklist](docs/release-checklist.md) — installation and release verification notes.
 
-*(Transitional legacy v3 source-library guides remain in `docs/` until Legacy removal in Stage 2.)*
+Legacy v3 source-library documents are historical and do not describe current authoring.
 
 ## Development
 
@@ -82,7 +81,7 @@ npm run tauri:build
 Build standalone Fusion Source CLI tools:
 
 ```powershell
-cargo build --manifest-path src-tauri/Cargo.toml --bin fusion-packer --bin fusion-local
+cargo build --locked -p fusion-launcher --bin fusion --bin fusion-packer --bin fusion-local
 ```
 
 ## Release

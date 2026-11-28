@@ -4,7 +4,7 @@
 
 ![Fusion Launcher key visual](public/fusion/hero-key-visual.png)
 
-**Статус:** активное preview для Windows (`v0.4.0`), переход к открытому стандарту **Fusion Source v1.0**.
+**Статус:** preview для Windows; следующей публичной бете нужна [приёмка релиза](docs/release-checklist.md).
 **Репозиторий:** [blessdevhq/fusion-launcher](https://github.com/blessdevhq/fusion-launcher)
 
 **Fusion** (распространяется на Windows как **Fusion Launcher**) — это открытая платформа для упаковки, распространения, установки, обновления и запуска **слоёных сборок, модпаков, фанатских PC-портов, рекомпиляций, переводов и портативных инструментальных/AI-сборок** на базе открытого стандарта **Fusion Source v1.0**.
@@ -13,10 +13,10 @@
 
 ## Два режима на одном открытом ядре (`fusion-source-core`)
 
-Fusion Launcher, будущий Fusion Studio и CLI работают поверх единого открытого движка на Rust (`src-tauri/src/fusion_source/`, выделяется в crate `fusion-source-core`):
+Fusion Launcher, Fusion Studio и CLI используют общий crate Cargo workspace [`fusion-source-core`](crates/fusion-source-core/).
 
 - **Fusion Launcher** *(preview для Windows)*: подключение прямых HTTPS или локальных Sources, установка слоёных сборок с дедупликацией через неизменяемый BLAKE3 CAS, хранение пользовательских сохранений и данных отдельно от сменных версий сборки, явное подтверждение доверия к исполняемым файлам по точному BLAKE3-хешу и чистый откат версий.
-- **Fusion Studio** *(запланировано — Этап 6)*: режим автора, реализованный строго как GUI поверх тех же публичных API ядра и CLI (`fusion init / pack / test / publish`) — перетащить папку со сборкой, настроить слои и точку запуска, подписать Ed25519-ключом (с явным объяснением хранения и бэкапа ключа), протестировать в чистом изолированном окружении и опубликовать по любой ссылке.
+- **Fusion Studio** *(preview этапа 6 в интеграции, не в публичном релизе)*: desktop-режим автора над тем же движком, что и `fusion init / pack / test / publish`. Для сценария ниже используйте CLI: нативная приёмка Studio и проверка публикации на хостинге ещё открыты.
 
 **Стартовый фокус:** авторы фанатских сборок, PC-портов, рекомпиляций, переводов и модпаков поверх уже имеющихся игр пользователя (Steam, GOG, Epic или собственных дампов), при этом сам протокол и ядро изначально доменно-нейтральны и подходят также для портативного софта и AI-сборок.
 
@@ -30,14 +30,12 @@ Fusion Launcher, будущий Fusion Studio и CLI работают повер
 
 ## Текущий статус и дорожная карта
 
-`v0.4.0` — переходная сборка: движок **Fusion Source** (`src-tauri/src/fusion_source/`, `fusion-packer`, `fusion-local`) уже работает в приложении параллельно со старым ретро-каталогом. Дальнейшее развитие идёт по 6-этапному плану:
+Статус ветки разработки, не описание уже опубликованного установщика:
 
-1. **Этап 1:** Выделение `fusion-source-core` в Cargo workspace + доменно-нейтральный контракт `v1.0` (`PackageManifest`, `package_id`, `QualifiedPackageId`, `data_paths`, опциональные метаданные).
-2. **Этап 2:** Аудит технических зависимостей Legacy и полное удаление старого ретро-движка и дублирующих экранов/сторов.
-3. **Этап 3:** Полнота ядра (`Save / Data Restore`, `Easy Setup`, надёжный цикл install / update / rollback / error recovery).
-4. **Этап 4:** Единый CLI (`fusion init`, `fusion pack`, `fusion test`, `fusion publish`) поверх `fusion-source-core`.
-5. **Этап 5:** Три эталонных открытых Source (портативный не-игровой инструмент / AI-сборка → модпак поверх Steam/GOG/Epic → фанатский PC-порт / рекомпиляция).
-6. **Этап 6:** `Fusion Studio` GUI поверх общего ядра и CLI.
+1. **Этапы 1–3 реализованы:** отдельное ядро, снятие старого ретро-движка и цикл установки, обновления, отката, Easy Setup и восстановления сохранений для Fusion Source.
+2. **Этапы 4–5 реализованы:** единый CLI и [три эталонных рецепта](examples/reference-sources/README.md) с тестовыми заглушками, не игровые сборки.
+3. **Этап 6, preview:** desktop-режим автора над общим ядром; см. [руководство автора](docs/authoring-quickstart.md#русский).
+4. **Публичная бета:** до продвижения проверяем установщик, подписанное автообновление и реальный сценарий от автора до игрока.
 
 ## Юридическая и контентная модель
 
@@ -50,11 +48,12 @@ Fusion — нейтральная открытая инфраструктура.
 ## Документация
 
 - [Fusion Source Standard v1.0](docs/fusion-source-standard-v1.md) — формат контракта, инварианты BLAKE3 CAS, согласование возможностей, изоляция данных и супервизия процессов.
+- [Руководство автора](docs/authoring-quickstart.md#русский) и [единый `fusion` CLI](docs/fusion-cli.md).
 - [Fusion Packer CLI](docs/fusion-packer.md) — сборка, инспекция и Ed25519-подпись Sources (`fusion-packer`).
 - [Fusion Local Host](docs/fusion-local.md) — локальный запуск Fusion Sources без сети (`fusion-local`).
 - [Чек-лист установки на Windows](docs/mvp-windows-install.md) и [Чек-лист релиза](docs/release-checklist.md).
 
-*(Устаревшая документация по legacy v3 source-libraries сохраняется в `docs/` временно до удаления Legacy на Этапе 2.)*
+Документы по legacy v3 source-libraries оставлены для справки и не описывают современный авторинг.
 
 ## Разработка
 
@@ -82,7 +81,7 @@ npm run tauri:build
 Сборка автономных CLI-инструментов Fusion Source:
 
 ```powershell
-cargo build --manifest-path src-tauri/Cargo.toml --bin fusion-packer --bin fusion-local
+cargo build --locked -p fusion-launcher --bin fusion --bin fusion-packer --bin fusion-local
 ```
 
 ## Релиз
