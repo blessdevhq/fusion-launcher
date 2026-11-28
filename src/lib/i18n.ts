@@ -1,4 +1,5 @@
 import type { UpdateCheckError } from '@/types/app';
+import { enStudioText, ruStudioText } from './studioText.ts';
 
 export const LOCALES = ['en', 'ru'] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -14,6 +15,7 @@ export function normalizeLocale(value: unknown): Locale {
 }
 
 export const en = {
+  studio: enStudioText,
   language: {
     label: 'Language',
     description: 'Choose the interface language. Source catalog text stays as the publisher provides it.',
@@ -279,6 +281,7 @@ export const en = {
       home: 'Home',
       library: 'Library',
       downloads: 'Operations',
+      studio: 'Studio',
       settings: 'Settings'
     },
     stats: {
@@ -382,6 +385,7 @@ type DeepWiden<T> =
 export type UiText = DeepWiden<typeof en>;
 
 export const ru: UiText = {
+  studio: ruStudioText,
   language: {
     label: 'Язык',
     description: 'Выбери язык интерфейса. Названия и описания пакетов остаются такими, какими их отдаёт источник.',
@@ -647,6 +651,7 @@ export const ru: UiText = {
       home: 'Главная',
       library: 'Библиотека',
       downloads: 'Операции',
+      studio: 'Студия',
       settings: 'Настройки'
     },
     stats: {

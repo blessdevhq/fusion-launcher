@@ -27,13 +27,18 @@ pub struct AppState {
 }
 
 pub fn run() {
+    let incoming_deep_links = deep_link::collect_deep_links_from_args(std::env::args().skip(1));
+    let ipc_dir = deep_link::default_ipc_dir();
+    if deep_link::try_forward_to_running_instance(&ipc_dir, &incoming_deep_links) {
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .setup(|app| {
+        .setup(move |app| {
             let data_dir = app
                 .path()
                 .app_data_dir()
@@ -64,17 +69,30 @@ pub fn run() {
             #[cfg(windows)]
             let _ = deep_link::register_windows_protocol();
 
-            let app_handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-                for arg in std::env::args().skip(1) {
-                    if arg.starts_with("fusion://") || arg.starts_with("fusion:") {
-                        if let Ok(action) = deep_link::parse_deep_link(&arg) {
-                            let _ = app_handle.emit("fusion:deep-link", action);
-                        }
-                    }
+            let pending_deep_links = deep_link::PendingDeepLinks::default();
+            for raw_uri in &incoming_deep_links {
+                if let Ok(action) = deep_link::parse_deep_link(raw_uri) {
+                    pending_deep_links.push_initial(action);
                 }
-            });
+            }
+            app.manage(pending_deep_links);
+
+            let app_handle = app.handle().clone();
+            if let Ok(listener_guard) =
+                deep_link::start_instance_listener(&ipc_dir, move |actions| {
+                    if let Some(window) = app_handle.get_webview_window("main") {
+                        let _ = window.unminimize();
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                    let pending = app_handle.state::<deep_link::PendingDeepLinks>();
+                    for action in pending.route_incoming(actions) {
+                        let _ = app_handle.emit("fusion:deep-link", action);
+                    }
+                })
+            {
+                app.manage(listener_guard);
+            }
 
             Ok(())
         })
@@ -99,10 +117,35 @@ pub fn run() {
             commands::fusion_source::fusion_game_launch,
             commands::fusion_source::fusion_game_remove,
             commands::fusion_source::fusion_game_trust_executable,
+            commands::fusion_source::fusion_game_trust_executables,
             commands::fusion_source::fusion_crash_preview,
             commands::fusion_source::fusion_crash_send,
             commands::fusion_source::fusion_crash_discard,
+            commands::fusion_studio::fusion_studio_init,
+            commands::fusion_studio::fusion_studio_keygen,
+            commands::fusion_studio::fusion_studio_inspect,
+            commands::fusion_studio::fusion_studio_pack,
+            commands::fusion_studio::fusion_studio_test,
+            commands::fusion_studio::fusion_studio_publish,
+            commands::fusion_studio::fusion_studio_inspect_folder,
+            commands::fusion_studio::fusion_studio_quick_build,
+            commands::fusion_studio::fusion_studio_list_projects,
+            commands::fusion_studio::fusion_studio_open_folder,
+            commands::fusion_studio::fusion_studio_delete_project,
+            commands::fusion_studio::fusion_studio_publish_project,
+            commands::fusion_studio::fusion_studio_github_status,
+            commands::fusion_studio::fusion_studio_github_device_start,
+            commands::fusion_studio::fusion_studio_github_device_poll,
+            commands::fusion_studio::fusion_studio_github_logout,
+            commands::fusion_studio::fusion_studio_deploy_github_pages,
+            commands::studio_recipe_editor::fusion_studio_load_project_recipe,
+            commands::studio_recipe_editor::fusion_studio_inspect_layer_source,
+            commands::studio_recipe_editor::fusion_studio_save_project_recipe,
+            commands::steam_metadata::fusion_steam_search,
+            commands::steam_metadata::fusion_steam_app_details,
+            commands::steam_metadata::fusion_open_external_url,
             commands::parse_deep_link,
+            commands::take_pending_deep_links,
             commands::register_deep_link_protocol,
             commands::get_library_root,
             commands::set_library_root,

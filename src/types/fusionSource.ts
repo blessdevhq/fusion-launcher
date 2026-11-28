@@ -1,4 +1,16 @@
 /** IPC models stay separate from the snake_case publisher manifest. */
+export interface SteamSearchHit {
+  appId: string;
+  name: string;
+  tinyImage: string | null;
+}
+
+export interface SteamAppMetadata {
+  appId: string;
+  coverUrl: string;
+  shortDescription: string;
+}
+
 export interface FusionError {
   code: string;
   message: string;

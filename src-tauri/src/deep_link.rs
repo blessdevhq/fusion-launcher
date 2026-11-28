@@ -1,8 +1,22 @@
+use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
 use url::Url;
 
+use crate::fusion_source::fs_safety;
+
 const MAX_PARAM_LEN: usize = 2048;
+const MAX_PRESET_ADDONS: usize = 32;
+const IPC_FILE_NAME: &str = "deep-link-ipc.json";
+const MAX_IPC_LINE_BYTES: usize = 8192;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -12,9 +26,27 @@ const MAX_PARAM_LEN: usize = 2048;
     rename_all_fields = "camelCase"
 )]
 pub enum DeepLinkAction {
-    AddSource { url: String },
-    Install { manifest: String },
-    Play { game_id: String },
+    AddSource {
+        url: String,
+    },
+    Install {
+        manifest: String,
+    },
+    Play {
+        game_id: String,
+    },
+    Preset {
+        source: String,
+        game_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        build_profile_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        controls_profile_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        enabled_addons: Option<Vec<String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        runtime_channel: Option<String>,
+    },
 }
 
 fn https_url(raw: &str) -> Result<String, String> {
@@ -74,12 +106,57 @@ pub fn parse_deep_link(raw: &str) -> Result<DeepLinkAction, String> {
         "play" => Ok(DeepLinkAction::Play {
             game_id: safe_id(param(&q, &["game", "id"])?)?,
         }),
+        "preset" => {
+            let source = https_url(param(&q, &["source"])?)?;
+            let game_id = safe_id(param(&q, &["package", "game", "id"])?)?;
+            let build_profile_id = q.get("profile").map(|raw| safe_id(raw)).transpose()?;
+            let controls_profile_id = q.get("controls").map(|raw| safe_id(raw)).transpose()?;
+            let enabled_addons = match q.get("addons") {
+                Some(raw) => {
+                    if raw.len() > MAX_PARAM_LEN {
+                        return Err("deep_link_param_too_long".into());
+                    }
+                    if raw.is_empty() {
+                        Some(Vec::new())
+                    } else {
+                        let mut addons = BTreeSet::new();
+                        for item in raw.split(',') {
+                            let id = safe_id(item)?;
+                            addons.insert(id);
+                            if addons.len() > MAX_PRESET_ADDONS {
+                                return Err("deep_link_too_many_addons".into());
+                            }
+                        }
+                        Some(addons.into_iter().collect())
+                    }
+                }
+                None => None,
+            };
+            let runtime_channel = match q.get("runtime") {
+                Some(raw) => match raw.as_str() {
+                    "pinned" | "dynamic" => Some(raw.clone()),
+                    _ => return Err("deep_link_bad_runtime".into()),
+                },
+                None => None,
+            };
+            Ok(DeepLinkAction::Preset {
+                source,
+                game_id,
+                build_profile_id,
+                controls_profile_id,
+                enabled_addons,
+                runtime_channel,
+            })
+        }
         _ => Err("deep_link_unsupported_action".into()),
     }
 }
 
 #[cfg(windows)]
 pub fn register_windows_protocol() -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let current_exe = std::env::current_exe()
         .map_err(|e| format!("Failed to get current executable path: {e}"))?;
     let exe_path = current_exe.to_string_lossy().to_string();
@@ -87,6 +164,7 @@ pub fn register_windows_protocol() -> Result<(), String> {
     let run_reg = |args: &[&str]| -> Result<(), String> {
         let output = std::process::Command::new("reg")
             .args(args)
+            .creation_flags(CREATE_NO_WINDOW)
             .output()
             .map_err(|e| format!("Failed to execute reg: {e}"))?;
         if !output.status.success() {
@@ -131,6 +209,229 @@ pub fn register_windows_protocol() -> Result<(), String> {
 #[cfg(not(windows))]
 pub fn register_windows_protocol() -> Result<(), String> {
     Ok(())
+}
+
+#[derive(Default)]
+struct PendingDeepLinkState {
+    actions: VecDeque<DeepLinkAction>,
+    frontend_ready: bool,
+}
+
+#[derive(Default)]
+pub struct PendingDeepLinks(Mutex<PendingDeepLinkState>);
+
+impl PendingDeepLinks {
+    pub fn push_initial(&self, action: DeepLinkAction) {
+        if let Ok(mut guard) = self.0.lock() {
+            if guard.actions.len() < 32 {
+                guard.actions.push_back(action);
+            }
+        }
+    }
+
+    /// Queues actions if the frontend is not mounted yet; returns those that should be emitted now.
+    pub fn route_incoming(&self, actions: Vec<DeepLinkAction>) -> Vec<DeepLinkAction> {
+        let Ok(mut guard) = self.0.lock() else {
+            return actions;
+        };
+        if guard.frontend_ready {
+            actions
+        } else {
+            for action in actions {
+                if guard.actions.len() < 32 {
+                    guard.actions.push_back(action);
+                }
+            }
+            Vec::new()
+        }
+    }
+
+    pub fn take_all(&self) -> Vec<DeepLinkAction> {
+        let Ok(mut guard) = self.0.lock() else {
+            return Vec::new();
+        };
+        guard.frontend_ready = true;
+        guard.actions.drain(..).collect()
+    }
+}
+
+pub fn collect_deep_links_from_args<I, S>(args: I) -> Vec<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    args.into_iter()
+        .filter_map(|item| {
+            let trimmed = item.as_ref().trim();
+            if trimmed.starts_with("fusion://") || trimmed.starts_with("fusion:") {
+                Some(trimmed.to_owned())
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+pub fn default_ipc_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            return PathBuf::from(local).join("FusionLauncher");
+        }
+    }
+    std::env::temp_dir().join("fusion-launcher-ipc")
+}
+
+#[derive(Serialize, Deserialize)]
+struct DeepLinkIpcConfig {
+    port: u16,
+    token: String,
+    pid: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct DeepLinkIpcPacket {
+    token: String,
+    uris: Vec<String>,
+}
+
+pub struct InstanceListenerGuard {
+    ipc_file: PathBuf,
+    token: String,
+    port: u16,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for InstanceListenerGuard {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let addr = SocketAddr::from(([127, 0, 0, 1], self.port));
+        let _ = TcpStream::connect_timeout(&addr, Duration::from_millis(200));
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+        if let Ok(raw) = fs::read_to_string(&self.ipc_file) {
+            if let Ok(cfg) = serde_json::from_str::<DeepLinkIpcConfig>(&raw) {
+                if cfg.token == self.token {
+                    let _ = fs::remove_file(&self.ipc_file);
+                }
+            }
+        }
+    }
+}
+
+pub fn try_forward_to_running_instance(ipc_dir: &Path, uris: &[String]) -> bool {
+    let ipc_file = ipc_dir.join(IPC_FILE_NAME);
+    let Ok(raw) = fs::read_to_string(&ipc_file) else {
+        return false;
+    };
+    let Ok(cfg) = serde_json::from_str::<DeepLinkIpcConfig>(&raw) else {
+        return false;
+    };
+    let addr = SocketAddr::from(([127, 0, 0, 1], cfg.port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(400)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
+    let packet = DeepLinkIpcPacket {
+        token: cfg.token,
+        uris: uris.to_vec(),
+    };
+    let Ok(encoded) = serde_json::to_string(&packet) else {
+        return false;
+    };
+    if stream.write_all(encoded.as_bytes()).is_err()
+        || stream.write_all(b"\n").is_err()
+        || stream.flush().is_err()
+    {
+        return false;
+    }
+    let mut line = String::new();
+    let mut reader = BufReader::new(stream.take(128));
+    match reader.read_line(&mut line) {
+        Ok(_) => line.trim() == "OK",
+        Err(_) => false,
+    }
+}
+
+pub fn start_instance_listener<F>(
+    ipc_dir: &Path,
+    on_actions: F,
+) -> Result<InstanceListenerGuard, String>
+where
+    F: Fn(Vec<DeepLinkAction>) + Send + Sync + 'static,
+{
+    fs_safety::ensure_directory(ipc_dir).map_err(|e| e.message)?;
+    let listener =
+        TcpListener::bind("127.0.0.1:0").map_err(|e| format!("Bind deep-link IPC failed: {e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("Read deep-link IPC port failed: {e}"))?
+        .port();
+    let mut token_bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut token_bytes);
+    let token = hex::encode(token_bytes);
+    let ipc_file = ipc_dir.join(IPC_FILE_NAME);
+    let cfg = DeepLinkIpcConfig {
+        port,
+        token: token.clone(),
+        pid: std::process::id(),
+    };
+    let encoded = serde_json::to_vec(&cfg).map_err(|e| e.to_string())?;
+    fs_safety::atomic_write(&ipc_file, &encoded).map_err(|e| e.message)?;
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = Arc::clone(&stop);
+    let expected_token = token.clone();
+    let callback = Arc::new(on_actions);
+    let thread = std::thread::spawn(move || {
+        while !stop_flag.load(Ordering::SeqCst) {
+            let Ok((mut stream, peer)) = listener.accept() else {
+                break;
+            };
+            if stop_flag.load(Ordering::SeqCst) {
+                break;
+            }
+            if !peer.ip().is_loopback() {
+                continue;
+            }
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+            let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+            let mut line = String::new();
+            let Ok(clone) = stream.try_clone() else {
+                continue;
+            };
+            let mut reader = BufReader::new(clone.take(MAX_IPC_LINE_BYTES as u64));
+            if reader.read_line(&mut line).is_err() || line.trim().is_empty() {
+                continue;
+            }
+            let Ok(packet) = serde_json::from_str::<DeepLinkIpcPacket>(line.trim()) else {
+                continue;
+            };
+            if packet.token != expected_token {
+                let _ = stream.write_all(b"ERR\n");
+                continue;
+            }
+            let actions: Vec<DeepLinkAction> = packet
+                .uris
+                .into_iter()
+                .filter_map(|uri| parse_deep_link(&uri).ok())
+                .collect();
+            callback(actions);
+            let _ = stream.write_all(b"OK\n");
+            let _ = stream.flush();
+        }
+    });
+
+    Ok(InstanceListenerGuard {
+        ipc_file,
+        token,
+        port,
+        stop,
+        thread: Some(thread),
+    })
 }
 
 #[cfg(test)]
@@ -195,5 +496,112 @@ mod tests {
             serialized,
             r#"{"action":"play","params":{"gameId":"smw-1"}}"#
         );
+    }
+
+    #[test]
+    fn parses_and_validates_preset_links() {
+        let parsed = parse_deep_link(
+            "fusion://preset?source=https%3A%2F%2Fexample.com%2Fsource-index.json&game=oot-pc&addons=hd-pack,coop-mod,hd-pack&runtime=pinned&profile=coop-60fps&controls=xbox-pad",
+        )
+        .unwrap();
+        assert_eq!(
+            parsed,
+            DeepLinkAction::Preset {
+                source: "https://example.com/source-index.json".into(),
+                game_id: "oot-pc".into(),
+                build_profile_id: Some("coop-60fps".into()),
+                controls_profile_id: Some("xbox-pad".into()),
+                enabled_addons: Some(vec!["coop-mod".into(), "hd-pack".into()]),
+                runtime_channel: Some("pinned".into()),
+            }
+        );
+
+        let serialized = serde_json::to_value(&parsed).unwrap();
+        assert_eq!(serialized["action"], "preset");
+        assert_eq!(serialized["params"]["gameId"], "oot-pc");
+        assert_eq!(serialized["params"]["buildProfileId"], "coop-60fps");
+        assert_eq!(serialized["params"]["controlsProfileId"], "xbox-pad");
+        assert_eq!(
+            serialized["params"]["enabledAddons"],
+            serde_json::json!(["coop-mod", "hd-pack"])
+        );
+        assert_eq!(serialized["params"]["runtimeChannel"], "pinned");
+
+        let empty_addons = parse_deep_link(
+            "fusion://preset?source=https%3A%2F%2Fexample.com%2Findex.json&game=oot&addons=",
+        )
+        .unwrap();
+        assert_eq!(
+            empty_addons,
+            DeepLinkAction::Preset {
+                source: "https://example.com/index.json".into(),
+                game_id: "oot".into(),
+                build_profile_id: None,
+                controls_profile_id: None,
+                enabled_addons: Some(Vec::new()),
+                runtime_channel: None,
+            }
+        );
+
+        let too_many = (0..=32)
+            .map(|i| format!("mod-{i}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        for bad in [
+            "fusion://preset?game=oot",
+            "fusion://preset?source=http%3A%2F%2Fexample.com%2Fi.json&game=oot",
+            "fusion://preset?source=https%3A%2F%2Fexample.com%2Fi.json&game=..",
+            "fusion://preset?source=https%3A%2F%2Fexample.com%2Fi.json&game=oot&addons=mod,,other",
+            "fusion://preset?source=https%3A%2F%2Fexample.com%2Fi.json&game=oot&runtime=latest",
+            "fusion://preset?source=https%3A%2F%2Fexample.com%2Fi.json&game=oot&profile=../evil",
+            &format!(
+                "fusion://preset?source=https%3A%2F%2Fexample.com%2Fi.json&game=oot&addons={too_many}"
+            ),
+        ] {
+            assert!(parse_deep_link(bad).is_err(), "Should reject: {bad}");
+        }
+    }
+
+    #[test]
+    fn single_instance_ipc_forwards_valid_deep_link_and_rejects_bad_token() {
+        let temp = tempfile::tempdir().unwrap();
+        assert!(!try_forward_to_running_instance(
+            temp.path(),
+            &["fusion://source/add?url=https%3A%2F%2Fexample.com%2Fs.json".into()]
+        ));
+
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let received_clone = Arc::clone(&received);
+        let guard = start_instance_listener(temp.path(), move |actions| {
+            received_clone.lock().unwrap().extend(actions);
+        })
+        .unwrap();
+
+        // Spoofed token over raw TCP must be rejected.
+        let addr = SocketAddr::from(([127, 0, 0, 1], guard.port));
+        let mut spoofed = TcpStream::connect(addr).unwrap();
+        spoofed
+            .write_all(b"{\"token\":\"wrong\",\"uris\":[\"fusion://play?game=evil\"]}\n")
+            .unwrap();
+        let mut resp = String::new();
+        BufReader::new(spoofed).read_line(&mut resp).unwrap();
+        assert_ne!(resp.trim(), "OK");
+
+        // Valid IPC forward reaches the running instance.
+        assert!(try_forward_to_running_instance(
+            temp.path(),
+            &["fusion://source/add?url=https%3A%2F%2Fblessdevhq.github.io%2Fdemo%2Fsource-index.json".into()]
+        ));
+        let stored = received.lock().unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(
+            stored[0],
+            DeepLinkAction::AddSource {
+                url: "https://blessdevhq.github.io/demo/source-index.json".into()
+            }
+        );
+        drop(stored);
+        drop(guard);
+        assert!(!temp.path().join(IPC_FILE_NAME).exists());
     }
 }

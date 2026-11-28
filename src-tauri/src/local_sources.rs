@@ -110,6 +110,7 @@ impl LocalSourceCandidate {
         storage: &SqliteFusionStorage,
         expected_source_id: &str,
         prepare_eden: bool,
+        create_only: bool,
     ) -> Result<DesktopSourceSummary, FusionError> {
         let index = self.service.resolved_index(&self.url).await?;
         self.check_identity(&index.source_info.id)?;
@@ -117,7 +118,7 @@ impl LocalSourceCandidate {
             return Err(FusionError::new(ErrorCode::SnapshotConflict, "The selected directory belongs to a different source. Preview it as a new source instead."));
         }
         self.binding.prepare_eden = prepare_eden;
-        let record = storage.connect_local_source(&index, &self.binding)?;
+        let record = storage.connect_local_source(&index, &self.binding, create_only)?;
         DesktopSourceSummary::new(
             SourceSummary {
                 source_id: record.index.source_info.id,

@@ -83,6 +83,7 @@ impl RepositoryStore {
         &self,
         index: &CanonicalSourceIndex,
         binding: &LocalSourceBinding,
+        create_only: bool,
     ) -> Result<FusionSourceRecord, FusionError> {
         validated_index(index)?;
         let directory = Path::new(&binding.directory);
@@ -96,6 +97,21 @@ impl RepositoryStore {
         let transport = crate::offline::OfflineTransport::open(directory, &index.source_info.id)?;
         let url = transport.index_url();
         let tx = self.conn.unchecked_transaction().map_err(database_error)?;
+        if create_only {
+            let reserved: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM fusion_sources WHERE id=?1 COLLATE NOCASE)",
+                    params![index.source_info.id],
+                    |row| row.get(0),
+                )
+                .map_err(database_error)?;
+            if reserved {
+                return Err(FusionError::new(
+                    ErrorCode::DuplicateId,
+                    "This Source ID is already reserved. Studio cannot replace its binding.",
+                ));
+            }
+        }
         // Other hosts sharing the database cannot move a live operation's input.
         let active: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM fusion_operations WHERE source_id=?1 AND status IN ('queued','running','cancelling'))", params![index.source_info.id], |row| row.get(0)).map_err(database_error)?;
         if active {
@@ -1165,8 +1181,9 @@ impl SqliteFusionStorage {
         &self,
         index: &CanonicalSourceIndex,
         binding: &LocalSourceBinding,
+        create_only: bool,
     ) -> Result<FusionSourceRecord, FusionError> {
-        self.with_store(|store| store.fusion_connect_local_source(index, binding))
+        self.with_store(|store| store.fusion_connect_local_source(index, binding, create_only))
     }
     pub fn new(store: Arc<Mutex<RepositoryStore>>) -> Self {
         Self { store }

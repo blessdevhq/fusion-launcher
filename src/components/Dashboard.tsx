@@ -13,6 +13,7 @@ import { TopChrome } from '@/components/dashboard/TopChrome';
 import type { BusyAction, UpdatePanelState } from '@/components/dashboard/types';
 import { composeHomeRails, cssEscape, normalizeUpdateCheckError, safeDecodeURIComponent } from '@/components/dashboard/utils';
 import { AppShell } from '@/components/shell/AppShell';
+import { StudioScreen } from '@/components/studio/StudioScreen';
 import { collectionTargetForId, type CollectionTarget } from '@/components/shell/CockpitPanels';
 import { useGamepad } from '@/hooks/useGamepad';
 import { api } from '@/lib/api';
@@ -451,6 +452,17 @@ export function Dashboard({
 
   const bannerMessage = message || launcherMessage;
 
+  const registerBuiltSource = async (distDir: string, sourceId: string) => {
+    const sources = await api.fusionSourceList();
+    const existing = sources.find((source) => source.sourceId.toLowerCase() === sourceId.toLowerCase());
+    if (existing) {
+      if (existing.sourceId === sourceId && existing.localDirectory === distDir) return;
+      throw new Error(t.studio.wizard.sourceBindingConflict);
+    }
+    await api.fusionSourceAddLocal(distDir, sourceId, false, true);
+    await refreshLauncherData();
+  };
+
   return (
     <I18nProvider locale={locale}>
       <AppShell
@@ -498,6 +510,21 @@ export function Dashboard({
         />
 
         {bannerMessage && <div className="rh-banner select-text break-words">{bannerMessage}</div>}
+
+        {activeView === 'studio' && (
+          <StudioScreen
+            onFocus={setFocusedItemId}
+            onRegisterBuiltSource={registerBuiltSource}
+            onConnectBuiltSource={async (distDir, sourceId, packageId) => {
+              await registerBuiltSource(distDir, sourceId);
+              setLibraryFilter('all');
+              setLibraryPlatform(null);
+              setLibrarySearch('');
+              setActiveView('library');
+              setSelectedFusionKey(fusionGameKey({ sourceId, gameId: packageId }));
+            }}
+          />
+        )}
 
         {activeView === 'home' && (
           <HomeScreen

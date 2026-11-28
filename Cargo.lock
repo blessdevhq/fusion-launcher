@@ -1454,11 +1454,17 @@ name = "fusion-launcher"
 version = "0.4.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "blake3",
  "chrono",
  "fs2",
  "fusion-source-core",
+ "hex 0.4.3",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "librqbit",
+ "rand 0.8.8",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -1475,6 +1481,7 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "url",
+ "zip 2.4.2",
 ]
 
 [[package]]
