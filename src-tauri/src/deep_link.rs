@@ -154,8 +154,63 @@ pub fn parse_deep_link(raw: &str) -> Result<DeepLinkAction, String> {
 }
 
 #[cfg(windows)]
+fn registry_protocol_registration_needed(status: i32) -> Result<bool, String> {
+    match status {
+        0 => Ok(false), // ERROR_SUCCESS
+        2 => Ok(true),  // ERROR_FILE_NOT_FOUND
+        other => Err(format!(
+            "Failed to inspect fusion protocol registration: {}",
+            std::io::Error::from_raw_os_error(other)
+        )),
+    }
+}
+
+#[cfg(windows)]
+fn fusion_protocol_registry_status() -> i32 {
+    type Hkey = *mut std::ffi::c_void;
+    const HKEY_CLASSES_ROOT: Hkey = i32::MIN as isize as Hkey;
+    const REG_OPTION_OPEN_LINK: u32 = 8;
+    const KEY_QUERY_VALUE: u32 = 1;
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegOpenKeyExW(
+            key: Hkey,
+            sub_key: *const u16,
+            options: u32,
+            access: u32,
+            result: *mut Hkey,
+        ) -> i32;
+        fn RegCloseKey(key: Hkey) -> i32;
+    }
+
+    let sub_key: Vec<u16> = "fusion\0".encode_utf16().collect();
+    let mut handle = std::ptr::null_mut();
+    // SAFETY: sub_key is NUL-terminated, and handle is valid writable storage.
+    // Only a successful open returns a handle owned by this call.
+    unsafe {
+        let status = RegOpenKeyExW(
+            HKEY_CLASSES_ROOT,
+            sub_key.as_ptr(),
+            REG_OPTION_OPEN_LINK,
+            KEY_QUERY_VALUE,
+            &mut handle,
+        );
+        if status == 0 {
+            RegCloseKey(handle);
+        }
+        status
+    }
+}
+
+#[cfg(windows)]
 pub fn register_windows_protocol() -> Result<(), String> {
     use std::os::windows::process::CommandExt;
+
+    // Do not write on access errors or when any merged HKCR registration exists.
+    if !registry_protocol_registration_needed(fusion_protocol_registry_status())? {
+        return Ok(());
+    }
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let current_exe = std::env::current_exe()
@@ -174,17 +229,6 @@ pub fn register_windows_protocol() -> Result<(), String> {
         }
         Ok(())
     };
-
-    let key = r"HKCU\Software\Classes\fusion\shell\open\command";
-    let existing = std::process::Command::new("reg")
-        .args(["query", key, "/ve"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("Failed to inspect fusion protocol registration: {e}"))?;
-    // NSIS registers the installed handler; a development run must not replace it.
-    if existing.status.success() {
-        return Ok(());
-    }
 
     run_reg(&[
         "add",
@@ -216,6 +260,16 @@ pub fn register_windows_protocol() -> Result<(), String> {
     ])?;
 
     Ok(())
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn protocol_registration_requires_confirmed_absence() {
+    assert!(!registry_protocol_registration_needed(0).unwrap()); // ERROR_SUCCESS
+    assert!(registry_protocol_registration_needed(2).unwrap()); // ERROR_FILE_NOT_FOUND
+    for status in [3, 5, 87, -1] {
+        assert!(registry_protocol_registration_needed(status).is_err());
+    }
 }
 
 #[cfg(not(windows))]

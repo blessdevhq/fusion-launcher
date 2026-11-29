@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string]$InstallerPath,
-    [switch]$DisposableRunner
+    [switch]$DisposableRunner,
+    [switch]$PreserveForeignProtocolValues
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,6 +34,8 @@ $product = 'Fusion Launcher'
 $uninstallRoot = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $userUninstallKey = "HKCU:\$uninstallRoot\$product"
 $userProtocolKey = 'HKCU:\Software\Classes\fusion'
+$protocolCommandKey = "$userProtocolKey\shell\open\command"
+$foreignProtocolValue = 'FusionInstallerSmoke.ForeignValue'
 $ipcFile = Join-Path $env:LOCALAPPDATA 'FusionLauncher\deep-link-ipc.json'
 $startMenu = [Environment]::GetFolderPath('Programs')
 $desktop = [Environment]::GetFolderPath('DesktopDirectory')
@@ -150,6 +153,10 @@ try {
     if ('URL Protocol' -notin $protocol.GetValueNames() -or $command.GetValue('') -ne ('"{0}" "%1"' -f $appExe)) {
         throw 'fusion:// handler is not registered for the installed executable.'
     }
+    if ($PreserveForeignProtocolValues) {
+        # Simulate another application storing data beside the handler, not replacing it.
+        New-ItemProperty -LiteralPath $protocolCommandKey -Name $foreignProtocolValue -Value 'keep-me' | Out-Null
+    }
     Write-Host 'PASS: native launcher startup (own IPC PID), current-user fusion:// registration'
 } catch {
     $failures += $_.Exception.Message
@@ -164,8 +171,18 @@ try {
             Copy-Item -LiteralPath $uninstaller -Destination $uninstallerCopy
             Invoke-CheckedProcess $uninstallerCopy "/S _?=$installDir" 120 'silent NSIS uninstall'
         } elseif ($failures.Count -eq 0) { throw 'Installed uninstaller disappeared before execution.' }
-        foreach ($remaining in $installDir, $userUninstallKey, $desktopLink, $userProtocolKey) {
+        foreach ($remaining in $installDir, $userUninstallKey, $desktopLink) {
             if (Test-Path -LiteralPath $remaining) { $failures += "Uninstall left: $remaining" }
+        }
+        if ($PreserveForeignProtocolValues -and $failures.Count -eq 0) {
+            $protocol = Get-Item -LiteralPath $userProtocolKey
+            $command = Get-Item -LiteralPath $protocolCommandKey
+            if (@($protocol.GetValueNames()).Count -ne 0 -or $null -ne $command.GetValue('') -or
+                $command.GetValue($foreignProtocolValue) -cne 'keep-me') {
+                $failures += 'Uninstall did not remove only the owned fusion:// values.'
+            }
+        } elseif (-not $PreserveForeignProtocolValues -and (Test-Path -LiteralPath $userProtocolKey)) {
+            $failures += "Uninstall left: $userProtocolKey"
         }
         if (@(Get-StartMenuLinks $startMenu).Count) { $failures += 'Uninstall left a Fusion Launcher Start Menu shortcut.' }
     } catch { $failures += "Uninstall: $($_.Exception.Message)" }

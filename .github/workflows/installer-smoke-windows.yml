@@ -72,4 +72,4 @@ jobs:
           if (Get-ChildItem -LiteralPath $nsis -File | Where-Object { $_.Name -like '*.nsis.zip' -or $_.Name -like '*.sig' }) {
             throw 'Unexpected updater artifacts in unsigned smoke build.'
           }
-          ./scripts/windows-installer-smoke.ps1 -InstallerPath $installers[0].FullName -DisposableRunner
+          ./scripts/windows-installer-smoke.ps1 -InstallerPath $installers[0].FullName -DisposableRunner -PreserveForeignProtocolValues
