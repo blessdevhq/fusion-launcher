@@ -1,0 +1,75 @@
+name: Windows Installer Smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installer-smoke:
+    if: github.ref_type == 'branch'
+    runs-on: windows-2022
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/installer-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+      FUSION_LAUNCHER_RELEASE_DIR: ${{ github.workspace }}/target/installer-smoke-${{ github.run_id }}-${{ github.run_attempt }}/release
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Setup Rust MSVC
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run non-destructive smoke guard tests
+        # Keep expected nonzero child exit codes out of the Actions shell's LASTEXITCODE.
+        run: pwsh -NoProfile -NonInteractive -File ./scripts/windows-installer-smoke.test.ps1
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+          python -m pip install -r sidecar/requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Sidecar dependency installation failed' }
+
+      - name: Build unsigned NSIS and run packaged-binary smoke
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ''
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: |
+          if (Test-Path -LiteralPath $env:CARGO_TARGET_DIR) { throw 'Expected a fresh Cargo target directory.' }
+          npm run mvp:release:windows
+          if ($LASTEXITCODE -ne 0) { throw 'Unsigned NSIS build or package smoke failed' }
+
+      - name: Install, start and uninstall the NSIS candidate
+        timeout-minutes: 10
+        run: |
+          $nsis = Join-Path $env:FUSION_LAUNCHER_RELEASE_DIR 'bundle/nsis'
+          $config = Get-Content -LiteralPath src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $installerName = '{0}_{1}_x64-setup.exe' -f $config.productName, $config.version
+          $installers = @(Get-ChildItem -LiteralPath $nsis -Filter '*_x64-setup.exe' -File)
+          if ($installers.Count -ne 1 -or $installers[0].Name -ne $installerName) {
+            throw "Expected exactly one fresh NSIS candidate named $installerName in $nsis."
+          }
+          if (Get-ChildItem -LiteralPath $nsis -File | Where-Object { $_.Name -like '*.nsis.zip' -or $_.Name -like '*.sig' }) {
+            throw 'Unexpected updater artifacts in unsigned smoke build.'
+          }
+          ./scripts/windows-installer-smoke.ps1 -InstallerPath $installers[0].FullName -DisposableRunner

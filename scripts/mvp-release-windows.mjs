@@ -1,28 +1,29 @@
 import { spawn } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const hasUpdaterSigningKey = Boolean(process.env.TAURI_SIGNING_PRIVATE_KEY);
 const root = process.cwd();
-const smokeConfigPath = path.join(root, '.tmp', 'tauri-package-smoke.conf.json');
+const smokeConfigPath = '.tmp/tauri-package-smoke.conf.json';
+const sidecarConfigPath = 'src-tauri/tauri.sidecar.conf.json';
 
 if (!hasUpdaterSigningKey) {
+  // Use one overlay for both the Cargo build and the installer bundler.
+  const config = JSON.parse(await readFile(sidecarConfigPath, 'utf8'));
+  config.bundle.createUpdaterArtifacts = false;
   await mkdir(path.dirname(smokeConfigPath), { recursive: true });
   await writeFile(
     smokeConfigPath,
-    `${JSON.stringify({ bundle: { createUpdaterArtifacts: false } }, null, 2)}\n`
+    `${JSON.stringify(config, null, 2)}\n`
   );
 }
 
-const tauriCliPath = path.join(root, 'node_modules', '@tauri-apps', 'cli', 'tauri.js');
+const tauriCliPath = path.join(root, 'scripts', 'tauri-run.mjs');
 const packageSmokePath = path.join(root, 'scripts', 'mvp-package-smoke.mjs');
 const buildSidecarPath = path.join(root, 'scripts', 'build-sidecar.mjs');
 const fetchVcredistPath = path.join(root, 'scripts', 'fetch-vcredist.mjs');
 // The default engine is the libtorrent sidecar, so the bundle must include it.
-const sidecarConfigPath = path.join(root, 'src-tauri', 'tauri.sidecar.conf.json');
-const buildArgs = hasUpdaterSigningKey
-  ? ['build', '--config', sidecarConfigPath]
-  : ['build', '--config', smokeConfigPath, '--config', sidecarConfigPath];
+const buildArgs = ['build', '--config', hasUpdaterSigningKey ? sidecarConfigPath : smokeConfigPath];
 
 if (!hasUpdaterSigningKey) {
   console.log(
