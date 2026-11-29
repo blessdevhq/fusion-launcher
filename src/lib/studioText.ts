@@ -185,7 +185,6 @@ export const enStudioText = {
       publishDrawer: {
         title: 'Publish to GitHub Pages',
         checkingGithub: 'Checking GitHub session…',
-
         githubOAuthReady: (login: string) => `Signed in to GitHub as @${login} (encrypted in Windows DPAPI — no git/gh required)`,
         githubGhReady: (login: string) => `Connected via local GitHub CLI as @${login}`,
         githubNotSignedIn: 'Sign in to fill in a GitHub Pages URL, or enter your own HTTPS URL below. Upload the built site/ manually.',
@@ -496,7 +495,6 @@ export const ruStudioText: typeof enStudioText = {
       publishDrawer: {
         title: 'Публикация на GitHub Pages',
         checkingGithub: 'Проверка сессии GitHub…',
-        githubReady: (login: string) => `GitHub подключён (@${login}) — публикация через HTTPS в 1 клик готова (без git)`,
         githubOAuthReady: (login: string) => `Выполнен вход в GitHub как @${login} (токен в Windows DPAPI — git/gh не нужны)`,
         githubGhReady: (login: string) => `Подключён через локальный GitHub CLI (@${login})`,
         githubNotSignedIn: 'Войди, чтобы заполнить адрес GitHub Pages, или укажи свой HTTPS-адрес. Готовый site/ загружается вручную.',

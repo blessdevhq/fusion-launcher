@@ -9,14 +9,15 @@ use std::time::Duration;
 use base64::Engine as _;
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-
-use crate::commands::fusion_studio::{
-    new_background_command, StudioDeployGithubPagesReport, StudioDeployGithubPagesRequest,
-    StudioProgressEvent,
-};
 #[cfg(test)]
-use crate::commands::fusion_studio::validate_github_deploy_inputs;
+use serde_json::json;
+use serde_json::Value;
+
+use crate::commands::fusion_studio::{new_background_command, StudioProgressEvent};
+#[cfg(test)]
+use crate::commands::fusion_studio::{
+    validate_github_deploy_inputs, StudioDeployGithubPagesReport, StudioDeployGithubPagesRequest,
+};
 use crate::commands::{lock_app_store, AppState};
 use crate::fusion_source::errors::{ErrorCode, FusionError};
 use crate::fusion_source::fs_safety;
@@ -497,6 +498,7 @@ pub struct ResolvedGithubAuth {
     pub git_available: bool,
     pub auth_source: GithubAuthSource,
     pub login: Option<String>,
+    #[cfg(test)]
     pub token: Option<String>,
     pub detail: Option<String>,
 }
@@ -514,6 +516,7 @@ pub async fn resolve_github_auth_at(
                 git_available: false,
                 auth_source: GithubAuthSource::None,
                 login: None,
+                #[cfg(test)]
                 token: None,
                 detail: Some(error.message),
             };
@@ -537,6 +540,7 @@ pub async fn resolve_github_auth_at(
                     git_available,
                     auth_source: GithubAuthSource::Oauth,
                     login: Some(login),
+                    #[cfg(test)]
                     token: Some(token),
                     detail: None,
                 };
@@ -563,6 +567,7 @@ pub async fn resolve_github_auth_at(
                     git_available,
                     auth_source: GithubAuthSource::GhCli,
                     login: Some(login),
+                    #[cfg(test)]
                     token: Some(token),
                     detail: None,
                 };
@@ -581,6 +586,7 @@ pub async fn resolve_github_auth_at(
         git_available,
         auth_source: GithubAuthSource::None,
         login: None,
+        #[cfg(test)]
         token: None,
         detail: oauth_detail,
     }
@@ -1335,11 +1341,7 @@ where
     outcome
 }
 
-pub async fn deploy_site_via_github_api<F>(
-    _request: StudioDeployGithubPagesRequest,
-    _data_dir: &Path,
-    mut on_progress: F,
-) -> Result<StudioDeployGithubPagesReport, FusionError>
+pub async fn deploy_site_via_github_api<F>(mut on_progress: F) -> Result<(), FusionError>
 where
     F: FnMut(StudioProgressEvent),
 {
@@ -1715,22 +1717,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn deploy_site_via_github_api_rejects_path_only_before_network() {
-        let data_dir = tempfile::tempdir().unwrap();
-        let bypass = StudioDeployGithubPagesRequest {
-            site_dir: String::new(),
-            owner: "mockuser".into(),
-            repo: "fusion-test".into(),
-            description: None,
-            create_repo: true,
-        };
+    async fn deploy_site_via_github_api_requires_verified_staging() {
         let mut stages = Vec::new();
-        let err = deploy_site_via_github_api(bypass, data_dir.path(), |event| {
+        let err = deploy_site_via_github_api(|event| {
             stages.push(event.stage);
         })
         .await
         .unwrap_err();
-        // Empty path is intentional: the staging gate must run before even looking at site/.
+
         assert_eq!(err.code, ErrorCode::InvalidSourceSignature);
         assert!(err.message.contains("signed staging"), "{err}");
         assert_eq!(stages, ["preparing", "failed"]);

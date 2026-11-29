@@ -376,13 +376,11 @@ impl PackerEngine {
         signing_key: Option<&Path>,
     ) -> Result<BuildReport, FusionError> {
         use base64::Engine;
-        let _key_guard = signing_key.map(fs_safety::open_read).transpose()?;
-        let signing_key_digest = signing_key
-            .map(|path| hash_file(path, DigestAlgorithm::Blake3))
+        let signing_key = signing_key
+            .map(signatures::read_signing_key_with_fingerprint)
             .transpose()?;
-        let signing_key = signing_key.map(signatures::read_signing_key).transpose()?;
         let mut effective_recipe = recipe.clone();
-        if let Some(key) = &signing_key {
+        if let Some((key, _)) = &signing_key {
             let public =
                 base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
             if recipe
@@ -588,14 +586,8 @@ impl PackerEngine {
                     };
                     let (inspection, object) =
                         inspect_with_cache(&cache, &staged, &options, layer.kind)?;
-                    if signing_key_digest.as_deref().is_some_and(|key| {
-                        inspection.transport_digest.value == key
-                            || object.files.iter().any(|file| file.blake3 == key)
-                    }) {
-                        return Err(FusionError::new(
-                            ErrorCode::InvalidSourceSignature,
-                            "The Source signing key must not be included in a layer payload.",
-                        ));
+                    if let Some((key, digest)) = &signing_key {
+                        reject_signing_key_payload(&inspection, &object, key, digest)?;
                     }
                     let filename = format!(
                         "{}.{}",
@@ -886,7 +878,7 @@ impl PackerEngine {
         index.source_info = recipe.source_info.clone();
         index.packages.sort_by(|a, b| a.id.cmp(&b.id));
         index.signature = None;
-        if let Some(key) = &signing_key {
+        if let Some((key, _)) = &signing_key {
             signatures::sign_index(&mut index, key)?;
         }
         let index_bytes = canonical_bytes(&index)?;
@@ -1240,6 +1232,36 @@ fn validate_patch_critical(layer: &CanonicalLayer, patch: &PatchSpec) -> Result<
                 ErrorCode::InvalidManifest,
                 "Patch critical hashes must describe the declared final output.",
             ));
+        }
+    }
+    Ok(())
+}
+
+fn reject_signing_key_payload(
+    inspection: &ArtifactInspection,
+    object: &CasObject,
+    key: &ed25519_dalek::SigningKey,
+    digest: &blake3::Hash,
+) -> Result<(), FusionError> {
+    let error = || {
+        FusionError::new(
+            ErrorCode::InvalidSourceSignature,
+            "The Source signing key must not be included in a layer payload.",
+        )
+    };
+    let fingerprint = digest.to_hex();
+    if inspection.transport_digest.value == fingerprint.as_str() {
+        return Err(error());
+    }
+    let public = key.verifying_key();
+    for file in &object.files {
+        let path = object
+            .root
+            .join(fs_safety::validate_relative_path(&file.path)?);
+        if file.blake3 == fingerprint.as_str()
+            || signatures::payload_has_signing_key(&path, file.size, &public)?
+        {
+            return Err(error());
         }
     }
     Ok(())

@@ -117,6 +117,28 @@ async fn signing_keygen_build_verify_fetch_and_incremental_resigning_round_trip(
 }
 
 #[test]
+fn signing_key_can_be_specified_relative_to_the_working_directory() {
+    let fixture = Fixture::new(false);
+    let key_directory = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let relative_key = Path::new(key_directory.path().file_name().unwrap()).join("signing.pem");
+    let generated = super::signatures::keygen(&relative_key).unwrap();
+    let engine = PackerEngine::new();
+    engine
+        .build_with_signing_key(
+            &fixture.typed_recipe(),
+            fixture.temporary.path(),
+            &fixture.dist,
+            Some(&relative_key),
+        )
+        .unwrap();
+    assert_eq!(
+        fixture.index().source_info.public_key,
+        Some(generated.public_key)
+    );
+    assert!(engine.verify(&fixture.dist).unwrap().signature_verified);
+}
+
+#[test]
 fn signing_key_is_rejected_in_staged_payloads_before_publication() {
     let fixture = Fixture::new(false);
     let root = fixture.temporary.path();
@@ -155,11 +177,33 @@ fn signing_key_is_rejected_in_staged_payloads_before_publication() {
     fs::remove_file(renamed).unwrap();
     let direct = build(&raw);
 
+    let pem = fs::read_to_string(&key).unwrap();
+    let other_line_endings = if pem.contains("\r\n") {
+        pem.replace("\r\n", "\n")
+    } else {
+        pem.replace('\n', "\r\n")
+    };
+    assert_ne!(pem, other_line_endings);
+    let reformatted_key = root.join("reformatted.bin");
+    fs::write(&reformatted_key, other_line_endings).unwrap();
+    let with_preamble = root.join("with-preamble.bin");
+    fs::write(&with_preamble, format!("Signing key backup\n{pem}")).unwrap();
+    assert_eq!(
+        super::signatures::read_signing_key(&with_preamble)
+            .unwrap()
+            .verifying_key(),
+        super::signatures::read_signing_key(&key)
+            .unwrap()
+            .verifying_key()
+    );
+    raw["games"][0]["layers"][0]["local_path"] = json!("with-preamble.bin");
+    let preamble = build(&raw);
+
     // archive_subpath changes what gets mounted, not what gets published.
     let mut zip = zip::ZipWriter::new(File::create(root.join("prebuilt.zip")).unwrap());
     for (name, path) in [
         ("selected/main.exe", root.join("runtime/main.exe")),
-        ("unrelated.bin", key.clone()),
+        ("unrelated.bin", reformatted_key),
     ] {
         zip.start_file(name, zip::write::SimpleFileOptions::default())
             .unwrap();
@@ -174,6 +218,7 @@ fn signing_key_is_rejected_in_staged_payloads_before_publication() {
     for (case, result) in [
         ("directory", directory),
         ("raw hardlink", direct),
+        ("PEM with preamble", preamble),
         ("prebuilt ZIP", prebuilt),
     ] {
         let error = result.expect_err(case);

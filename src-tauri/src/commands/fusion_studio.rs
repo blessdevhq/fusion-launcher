@@ -276,6 +276,7 @@ pub struct StudioPublishProjectReport {
     pub cli_commands: Vec<String>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StudioDeployGithubPagesRequest {
@@ -288,6 +289,7 @@ pub struct StudioDeployGithubPagesRequest {
     pub create_repo: bool,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StudioDeployGithubPagesReport {
@@ -2772,12 +2774,8 @@ pub async fn fusion_studio_github_logout(
 }
 
 #[tauri::command]
-pub async fn fusion_studio_deploy_github_pages(
-    request: StudioDeployGithubPagesRequest,
-    app: AppHandle,
-    state: tauri::State<'_, crate::commands::AppState>,
-) -> Result<StudioDeployGithubPagesReport, FusionError> {
-    crate::commands::studio_github::deploy_site_via_github_api(request, &state.data_dir, |event| {
+pub async fn fusion_studio_deploy_github_pages(app: AppHandle) -> Result<(), FusionError> {
+    crate::commands::studio_github::deploy_site_via_github_api(|event| {
         let _ = app.emit(STUDIO_PROGRESS_EVENT, &event);
     })
     .await
@@ -2807,6 +2805,15 @@ mod tests {
         .unwrap();
         assert_eq!(init.template, InitTemplate::PortableTool);
         assert!(init.recipe_path.is_file());
+        let public_url = "https://example.github.io/studio-demo/";
+        let mut recipe: serde_json::Value =
+            serde_json::from_slice(&fs::read(&init.recipe_path).unwrap()).unwrap();
+        recipe["base_url"] = json!(public_url);
+        fs::write(
+            &init.recipe_path,
+            serde_json::to_vec_pretty(&recipe).unwrap(),
+        )
+        .unwrap();
 
         fs::create_dir_all(proj.join("payload")).unwrap();
         let exe_path = proj.join("payload/tool.exe");
@@ -2870,13 +2877,17 @@ mod tests {
         let publish = studio_publish(StudioPublishRequest {
             source_dir: dist.to_string_lossy().into_owned(),
             out: site.to_string_lossy().into_owned(),
-            public_url: "https://example.github.io/studio-demo/".into(),
+            public_url: public_url.into(),
             title: None,
         })
         .unwrap();
         assert_eq!(publish.packages_published, 1);
         assert!(publish.preset_links.contains_key("studio-demo"));
         assert!(site.join("index.html").is_file());
+        assert!(fs::read_dir(site.join("artifacts"))
+            .unwrap()
+            .next()
+            .is_some());
     }
 
     #[tokio::test]

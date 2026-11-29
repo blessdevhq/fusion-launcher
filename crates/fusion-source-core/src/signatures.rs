@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -261,7 +261,12 @@ pub fn sign_index(index: &mut SourceIndex, key: &SigningKey) -> Result<(), Fusio
 }
 
 pub fn read_signing_key(path: &Path) -> Result<SigningKey, FusionError> {
-    use std::io::Read;
+    read_signing_key_with_fingerprint(path).map(|(key, _)| key)
+}
+
+pub(crate) fn read_signing_key_with_fingerprint(
+    path: &Path,
+) -> Result<(SigningKey, blake3::Hash), FusionError> {
     let path = absolute_key_path(path)?;
     let file = fs_safety::open_read(&path)?;
     let mut pem = String::new();
@@ -271,8 +276,46 @@ pub fn read_signing_key(path: &Path) -> Result<SigningKey, FusionError> {
     if pem.len() as u64 > PRIVATE_KEY_LIMIT {
         return Err(invalid("The PKCS#8 signing key exceeds its size limit."));
     }
-    SigningKey::from_pkcs8_pem(&pem)
-        .map_err(|_| invalid("Expected an Ed25519 PKCS#8 PEM signing key."))
+    let key = SigningKey::from_pkcs8_pem(&pem)
+        .map_err(|_| invalid("Expected an Ed25519 PKCS#8 PEM signing key."))?;
+    Ok((key, blake3::hash(pem.as_bytes())))
+}
+
+pub(crate) fn payload_has_signing_key(
+    path: &Path,
+    size: u64,
+    expected: &VerifyingKey,
+) -> Result<bool, FusionError> {
+    // A bare Ed25519 seed is 32 bytes; PKCS#8 adds envelope bytes. Avoid
+    // opening large payloads or buffering more than one possible key at a time.
+    if !(32..=PRIVATE_KEY_LIMIT).contains(&size) {
+        return Ok(false);
+    }
+    let mut bytes = Vec::new();
+    fs_safety::open_read(path)?
+        .take(PRIVATE_KEY_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| {
+            fs_safety::io_error("Inspect staged signing key candidate", path, error)
+        })?;
+    if bytes.len() as u64 != size {
+        return Err(invalid(
+            "A staged payload changed while checking for the signing key.",
+        ));
+    }
+    let parsed = if bytes
+        .split(|byte| *byte == b'\n')
+        .any(|line| line.starts_with(b"-----BEGIN PRIVATE KEY-----"))
+    {
+        std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(|pem| SigningKey::from_pkcs8_pem(pem).ok())
+    } else if bytes.starts_with(&[0x30]) {
+        SigningKey::from_pkcs8_der(&bytes).ok()
+    } else {
+        None
+    };
+    Ok(parsed.is_some_and(|key| key.verifying_key() == *expected))
 }
 
 #[derive(Debug, Serialize)]
