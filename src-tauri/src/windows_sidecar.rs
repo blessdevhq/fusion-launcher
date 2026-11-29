@@ -992,6 +992,14 @@ mod tests {
         .await
         .unwrap();
         assert!(lines.iter().any(|line| line.trim() == "final-status"));
-        assert!(job.is_empty().unwrap());
+        // The root exit event and Windows job accounting are separate signals.
+        // Await the same positive job-empty proof used by the engine before cleanup.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !job.is_empty().unwrap() {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("sidecar job did not become empty after the graceful root exit");
     }
 }
