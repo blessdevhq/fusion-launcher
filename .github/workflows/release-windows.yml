@@ -4,17 +4,31 @@ on:
   push:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+'
 
 permissions:
   contents: write
 
 jobs:
   release:
-    runs-on: windows-latest
+    runs-on: windows-2022
 
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Validate release tag
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -cnotmatch '^v\d+\.\d+\.\d+(-beta\.[1-9]\d*)?$') { throw "Unsupported release tag: $tag" }
+          $package = Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json
+          $tauri = Get-Content -LiteralPath src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          if ($package.version -cne $tag.Substring(1) -or $package.version -cne $tauri.version) {
+            throw 'Release tag, package version and Tauri version must match.'
+          }
 
       - name: Setup Node
         uses: actions/setup-node@v5
@@ -26,6 +40,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
 
       - name: Install dependencies
         run: npm ci
@@ -70,18 +85,10 @@ jobs:
             throw "TAURI_SIGNING_PRIVATE_KEY is required for tagged Windows releases because updater artifacts are enabled. Configure the repository secret or use npm run mvp:release:windows locally for unsigned smoke packaging."
           }
 
-      - name: Build signed NSIS installer
+      - name: Build NSIS installer and sign updater artifacts
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # Compile-time built-in SteamGridDB key (read via option_env!). Optional:
-          # when the secret is unset the binary falls back to the per-user key.
-          FUSION_LAUNCHER_STEAMGRIDDB_KEY: ${{ secrets.FUSION_LAUNCHER_STEAMGRIDDB_KEY || secrets.RETROHYDRA_STEAMGRIDDB_KEY }}
-          # Compile-time ScreenScraper developer credentials (read via option_env!).
-          # Optional: lift anonymous rate limits in official builds. Without them
-          # scraping still works per-user but under stricter anonymous throttling.
-          FUSION_LAUNCHER_SCREENSCRAPER_DEVID: ${{ secrets.FUSION_LAUNCHER_SCREENSCRAPER_DEVID || secrets.RETROHYDRA_SCREENSCRAPER_DEVID }}
-          FUSION_LAUNCHER_SCREENSCRAPER_DEVPASSWORD: ${{ secrets.FUSION_LAUNCHER_SCREENSCRAPER_DEVPASSWORD || secrets.RETROHYDRA_SCREENSCRAPER_DEVPASSWORD }}
         run: npm run tauri:build -- --target x86_64-pc-windows-msvc --config src-tauri/tauri.sidecar.conf.json
 
       - name: Run packaged smoke
@@ -89,32 +96,32 @@ jobs:
           FUSION_LAUNCHER_RELEASE_DIR: target/x86_64-pc-windows-msvc/release
         run: npm run mvp:package-smoke
 
+      - name: Install and uninstall the release candidate
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $config = Get-Content -LiteralPath src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $setup = Join-Path 'target/x86_64-pc-windows-msvc/release/bundle/nsis' "$($config.productName)_$($config.version)_x64-setup.exe"
+          ./scripts/windows-installer-smoke.ps1 -InstallerPath $setup -DisposableRunner -PreserveForeignProtocolValues
+
       - name: Prepare updater release assets
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = "Stop"
-          $tag = "${{ github.ref_name }}"
-          $version = $tag.TrimStart("v")
+          $tag = $env:GITHUB_REF_NAME
+          $version = $tag.Substring(1)
           $bundleRoot = "target/x86_64-pc-windows-msvc/release/bundle/nsis"
           $assetRoot = "release-assets"
 
           New-Item -ItemType Directory -Force -Path $assetRoot | Out-Null
 
-          $exe = Get-ChildItem -Path $bundleRoot -Recurse -Filter "*_x64-setup.exe" |
-            Sort-Object LastWriteTime -Descending |
-            Select-Object -First 1
-          $zip = Get-ChildItem -Path $bundleRoot -Recurse -Filter "*.nsis.zip" |
-            Sort-Object LastWriteTime -Descending |
-            Select-Object -First 1
-          $sig = Get-ChildItem -Path $bundleRoot -Recurse -Filter "*.nsis.zip.sig" |
-            Sort-Object LastWriteTime -Descending |
-            Select-Object -First 1
-
-          if (-not $exe) { throw "NSIS installer was not found in $bundleRoot" }
-          if (-not $zip) { throw "Updater NSIS zip was not found in $bundleRoot" }
-          if (-not $sig) { throw "Updater signature was not found in $bundleRoot" }
+          $config = Get-Content -LiteralPath src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $prefix = "$($config.productName)_${version}_x64-setup"
+          $exe = Get-Item -LiteralPath (Join-Path $bundleRoot "$prefix.exe")
+          $zip = Get-Item -LiteralPath (Join-Path $bundleRoot "$prefix.nsis.zip")
+          $sig = Get-Item -LiteralPath (Join-Path $bundleRoot "$prefix.nsis.zip.sig")
 
           $exeOut = Join-Path $assetRoot "FusionLauncher_${version}_x64-setup.exe"
           $zipOut = Join-Path $assetRoot "FusionLauncher_${version}_x64-setup.nsis.zip"
@@ -163,8 +170,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = "Stop"
-          $tag = "${{ github.ref_name }}"
-          $version = $tag.TrimStart("v")
+          $tag = $env:GITHUB_REF_NAME
+          $version = $tag.Substring(1)
           $notes = "Fusion Launcher $tag"
           $tagNotes = (git for-each-ref "refs/tags/$tag" --format="%(contents)" | Out-String).Trim()
           if (-not [string]::IsNullOrWhiteSpace($tagNotes)) {
@@ -177,9 +184,18 @@ jobs:
             }
           }
 
-          gh release view $tag *> $null
+          $beta = $tag -cmatch '-beta\.'
+          $state = gh release view $tag --json isDraft,isPrerelease 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --draft --title "Fusion Launcher $tag" --notes $notes
+            $flags = @('--draft', '--verify-tag')
+            if ($beta) { $flags += @('--prerelease', '--latest=false') }
+            gh release create $tag @flags --title "Fusion Launcher $tag" --notes $notes
+            if ($LASTEXITCODE -ne 0) { throw 'Could not create the release draft.' }
+          } else {
+            $current = $state | ConvertFrom-Json
+            if (-not $current.isDraft -or $current.isPrerelease -ne $beta) {
+              throw 'Refusing to replace assets on a published release or the wrong channel.'
+            }
           }
 
           gh release upload $tag `

@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.5.0-beta.1
+
+- Windows preview of the layered Fusion Source v1.0 workflow: Sources, isolated saves, BLAKE3 executable trust and version rollback.
+- Fusion Studio and the CLI share the authoring core. Stage a signed `site/` and upload it to your own hosting; direct Pages deployment from Studio is disabled.
+- This beta is a manual download, not an update on the stable channel. Use a disposable Windows profile; upgrading an existing library from v0.4.0 is not yet validated.
+- Fusion does not supply commercial games, ROMs, BIOS, firmware or keys. The reference Sources are development fixtures, not playable releases.
+
 ## v0.4.0
 
 Storage, sources, and artwork quality-of-life from tester feedback.

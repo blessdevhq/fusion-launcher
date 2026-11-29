@@ -10,7 +10,7 @@ The live `latest.json` returned HTTP 200 for `v0.4.0`; the published Windows ZIP
 
 CLI `init` → `keygen` → `pack` → `test` → `publish` staged a signed first-party fixture; the local-game template also passed a clean install. Both sites contained only the intended mod ZIP, not base files, extra local data, or keys. No GitHub repository was modified.
 
-**Open release blockers:** Studio publication needs a fail-closed private-payload audit (a layer folder can currently contain signing material). The deep-link backend queues cold-start actions but the working frontend does not drain them. Native install/uninstall, OS-level links, signed update, and real hosted author/player acceptance remain open.
+**Candidate update:** Studio builds a signed `site/` for manual upload and leaves direct GitHub deployment disabled. Packer rejects the configured key in staged payloads, including equivalent PKCS#8 PEM encodings. The frontend drains cold and warm link actions; native OS activation remains a separate gate. The [candidate installer run](https://github.com/blessdevhq/fusion-release-lab/actions/runs/46297374419) is isolated from the owner's profile, the main repository and signing secrets. Do not treat a queued or running job as evidence of successful installation.
 
 ## Local candidate
 
@@ -24,7 +24,7 @@ CLI `init` → `keygen` → `pack` → `test` → `publish` staged a signed firs
 
 - [ ] Choose a new version; verify `package.json`, lockfiles as applicable, Tauri config, Rust packages, release notes and future tag agree. Do not overwrite a released tag.
 - [ ] Set `TAURI_SIGNING_PRIVATE_KEY` and, if applicable, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in Actions. Verify the private key matches `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`. Configure Windows Authenticode separately and verify the installed EXE and installer. Do not copy secrets into this repo.
-- [ ] On an authorized tag, `.github/workflows/release-windows.yml` runs dependency install, sidecar/redistributable prep, QA, MVP smoke, Chromium/visual checks, updater secret validation, signed updater build for `x86_64-pc-windows-msvc` and package smoke. Do not claim CI success from local output.
+- [ ] On an authorized tag (`vX.Y.Z` or `vX.Y.Z-beta.N`), `.github/workflows/release-windows.yml` runs QA, MVP smoke, visual checks, updater signing, packaged smoke and disposable-runner installer smoke before uploading to a draft. Beta drafts are prereleases and cannot replace the stable `latest` channel. Do not claim CI success from local output.
 - [ ] Confirm the draft contains the expected installer, updater NSIS ZIP and `.sig`, and `latest.json`. Verify the ZIP signature against the configured public key and check the URLs resolve to the intended immutable assets. `latest.json` carries the detached signature of the ZIP; the JSON itself is not signed.
 - [ ] Confirm the correct release channel. The configured `releases/latest/download/latest.json` endpoint targets a public latest release, not a draft or a standard GitHub prerelease. Test a signed update from the previous version in an isolated profile on an authorized endpoint, including rejection of a wrong key or modified artifact. A valid signature on the existing public release is not a live update test for the candidate.
 
