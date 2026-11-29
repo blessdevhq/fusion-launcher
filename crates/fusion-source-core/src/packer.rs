@@ -376,6 +376,10 @@ impl PackerEngine {
         signing_key: Option<&Path>,
     ) -> Result<BuildReport, FusionError> {
         use base64::Engine;
+        let _key_guard = signing_key.map(fs_safety::open_read).transpose()?;
+        let signing_key_digest = signing_key
+            .map(|path| hash_file(path, DigestAlgorithm::Blake3))
+            .transpose()?;
         let signing_key = signing_key.map(signatures::read_signing_key).transpose()?;
         let mut effective_recipe = recipe.clone();
         if let Some(key) = &signing_key {
@@ -584,6 +588,15 @@ impl PackerEngine {
                     };
                     let (inspection, object) =
                         inspect_with_cache(&cache, &staged, &options, layer.kind)?;
+                    if signing_key_digest.as_deref().is_some_and(|key| {
+                        inspection.transport_digest.value == key
+                            || object.files.iter().any(|file| file.blake3 == key)
+                    }) {
+                        return Err(FusionError::new(
+                            ErrorCode::InvalidSourceSignature,
+                            "The Source signing key must not be included in a layer payload.",
+                        ));
+                    }
                     let filename = format!(
                         "{}.{}",
                         inspection.transport_digest.value,

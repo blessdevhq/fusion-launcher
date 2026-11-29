@@ -117,6 +117,79 @@ async fn signing_keygen_build_verify_fetch_and_incremental_resigning_round_trip(
 }
 
 #[test]
+fn signing_key_is_rejected_in_staged_payloads_before_publication() {
+    let fixture = Fixture::new(false);
+    let root = fixture.temporary.path();
+    let key = root.join("signing.pem");
+    super::signatures::keygen(&key).unwrap();
+    let engine = PackerEngine::new();
+    let build = |recipe: &Value| {
+        engine.build_with_signing_key(
+            &serde_json::from_value(recipe.clone()).unwrap(),
+            root,
+            &fixture.dist,
+            Some(&key),
+        )
+    };
+    build(&fixture.recipe).unwrap();
+    let index = fs::read(fixture.dist.join("source-index.json")).unwrap();
+    let inventory = || {
+        fs_safety::list_plain_files(&fixture.dist)
+            .unwrap()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect::<Vec<_>>()
+    };
+    let published = inventory();
+    let alias = root.join("alias.bin");
+    fs::hard_link(&key, &alias).unwrap();
+    let mut raw = fixture.recipe.clone();
+    raw["games"][0]["layers"][0]["local_path"] = json!("alias.bin");
+    raw["games"][0]["layers"][0]["archive"] = json!("raw");
+    raw["games"][0]["layers"][0]["critical_files"] = json!([]);
+    raw["games"][0]["layers"][0]["writable_copy_paths"] = json!([]);
+
+    let renamed = root.join("base/data/copy.bin");
+    fs::copy(&key, &renamed).unwrap();
+    let directory = build(&fixture.recipe);
+    fs::remove_file(renamed).unwrap();
+    let direct = build(&raw);
+
+    // archive_subpath changes what gets mounted, not what gets published.
+    let mut zip = zip::ZipWriter::new(File::create(root.join("prebuilt.zip")).unwrap());
+    for (name, path) in [
+        ("selected/main.exe", root.join("runtime/main.exe")),
+        ("unrelated.bin", key.clone()),
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::copy(&mut File::open(path).unwrap(), &mut zip).unwrap();
+    }
+    drop(zip.finish().unwrap());
+    let mut archived = fixture.recipe.clone();
+    archived["games"][0]["layers"][1]["local_path"] = json!("prebuilt.zip");
+    archived["games"][0]["layers"][1]["archive_subpath"] = json!("selected");
+    let prebuilt = build(&archived);
+
+    for (case, result) in [
+        ("directory", directory),
+        ("raw hardlink", direct),
+        ("prebuilt ZIP", prebuilt),
+    ] {
+        let error = result.expect_err(case);
+        assert_eq!(error.code, ErrorCode::InvalidSourceSignature, "{case}");
+        assert!(error.message.contains("payload"), "{case}: {error}");
+        assert!(!error.message.contains(&key.to_string_lossy().into_owned()));
+    }
+    assert_eq!(inventory(), published);
+    assert_eq!(
+        fs::read(fixture.dist.join("source-index.json")).unwrap(),
+        index
+    );
+    assert!(engine.verify(&fixture.dist).unwrap().signature_verified);
+}
+
+#[test]
 fn unsigned_output_omits_signature_and_keyed_recipe_requires_matching_key() {
     let mut fixture = Fixture::new(false);
     fixture.build().unwrap();
