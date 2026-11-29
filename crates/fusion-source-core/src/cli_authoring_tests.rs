@@ -279,10 +279,20 @@ async fn portable_tool_template_init_pack_test_and_publish_preserves_metadata() 
     assert!(test_report.all_passed);
 
     let site = root.join("site");
+    let wrong_site = root.join("wrong-site");
+    let mismatch = publish_github_pages(PublishOptions {
+        source_dir: dist.clone(),
+        out: wrong_site.clone(),
+        public_url: "https://different.example/ai-helper/".into(),
+        title: None,
+    })
+    .unwrap_err();
+    assert_eq!(mismatch.code, ErrorCode::InvalidUri);
+    assert!(!wrong_site.exists());
     let pub_report = publish_github_pages(PublishOptions {
         source_dir: dist,
         out: site.clone(),
-        public_url: "https://example.github.io/ai-helper/".into(),
+        public_url: "https://owner.github.io/ai-helper/".into(),
         title: None,
     })
     .unwrap();
@@ -290,8 +300,12 @@ async fn portable_tool_template_init_pack_test_and_publish_preserves_metadata() 
     assert_eq!(pub_report.games_published, 1);
     assert_eq!(
         pub_report.deep_link_url,
-        "fusion://source/add?url=https%3A%2F%2Fexample.github.io%2Fai-helper%2Fsource-index.json"
+        "fusion://source/add?url=https%3A%2F%2Fowner.github.io%2Fai-helper%2Fsource-index.json"
     );
+    assert!(pub_report
+        .files_written
+        .iter()
+        .any(|f| f.starts_with("artifacts/") && site.join(f).is_file()));
     let preset = pub_report.preset_links.get("ai-helper").unwrap();
     assert!(preset.starts_with("fusion://preset?"));
     let html = fs::read_to_string(site.join("index.html")).unwrap();

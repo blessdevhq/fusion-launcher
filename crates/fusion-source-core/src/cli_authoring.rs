@@ -1784,6 +1784,23 @@ pub fn publish_github_pages(options: PublishOptions) -> Result<PublishReport, Fu
     let index: SourceIndex = serde_json::from_slice(&index_bytes)
         .map_err(|e| invalid(format!("Invalid source-index.json: {e}")))?;
 
+    // A Pages bundle cannot relocate signed absolute manifest URLs. Packing against a
+    // different base also leaves locally hosted artifacts pointing outside this site.
+    for entry in &index.packages {
+        if entry.manifest_url.contains(':') {
+            let expected = format!(
+                "{base_url}manifests/{}-{}.json",
+                entry.id, entry.manifest_blake3
+            );
+            if entry.manifest_url != expected {
+                return Err(FusionError::new(
+                    ErrorCode::InvalidUri,
+                    format!("Package '{}' has a signed manifest URL outside this Pages layout. Set the recipe base_url to the publish --public-url and repack with the same signing key.", entry.id),
+                ));
+            }
+        }
+    }
+
     let parent = out_dir
         .parent()
         .ok_or_else(|| invalid("Site output directory must have a parent."))?;
