@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { DEFAULT_SETTINGS, type AppSettings } from '../lib/settings.ts';
 
-export type LauncherView = 'home' | 'library' | 'downloads';
+export type LauncherView = 'home' | 'library' | 'downloads' | 'studio';
 
 export interface ActivityEvent {
   id: string;

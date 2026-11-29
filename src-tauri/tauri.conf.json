@@ -25,7 +25,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' asset: https: data: http://localhost:3000 http://127.0.0.1:3000; media-src 'self' https: http://localhost:3000 http://127.0.0.1:3000; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost http://localhost:3000 http://127.0.0.1:3000"
+      "csp": "default-src 'self'; img-src 'self' asset: https: data: http://localhost:3000 http://127.0.0.1:3000; media-src 'self' https: blob: http://localhost:3000 http://127.0.0.1:3000; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost http://localhost:3000 http://127.0.0.1:3000 https://*.steamstatic.com"
     }
   },
   "bundle": {

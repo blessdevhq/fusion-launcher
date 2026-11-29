@@ -1,7 +1,8 @@
 export type DeepLinkAction =
   | { action: 'addSource'; params: { url: string } }
   | { action: 'install'; params: { manifest: string } }
-  | { action: 'play'; params: { gameId: string } };
+  | { action: 'play'; params: { gameId: string } }
+  | { action: 'preset'; params: { source: string; gameId: string; buildProfileId?: string; controlsProfileId?: string; enabledAddons?: string[]; runtimeChannel?: 'pinned' | 'dynamic' } };
 
 export interface HealthCheckItem {
   id: string;

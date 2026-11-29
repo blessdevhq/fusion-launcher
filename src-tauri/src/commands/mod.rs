@@ -13,6 +13,10 @@ use crate::storage::RepositoryStore;
 use crate::AppState;
 
 pub mod fusion_source;
+pub mod fusion_studio;
+pub mod steam_metadata;
+pub mod studio_github;
+pub mod studio_recipe_editor;
 
 include!("settings.rs");
 include!("diagnostics.rs");
@@ -65,6 +69,14 @@ pub(super) fn open_path(path: &Path) -> Result<(), String> {
 #[tauri::command]
 pub fn parse_deep_link(uri: String) -> Result<crate::deep_link::DeepLinkAction, String> {
     crate::deep_link::parse_deep_link(&uri)
+}
+
+#[tauri::command]
+pub fn take_pending_deep_links(
+    limit: usize,
+    pending: State<'_, crate::deep_link::PendingDeepLinks>,
+) -> Vec<crate::deep_link::DeepLinkAction> {
+    pending.take(limit)
 }
 
 #[tauri::command]

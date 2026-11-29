@@ -2,7 +2,7 @@ use std::error::Error;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub(crate) const HTTP_USER_AGENT: &str = concat!("FusionLauncher/", env!("CARGO_PKG_VERSION"));
+pub const HTTP_USER_AGENT: &str = concat!("FusionLauncher/", env!("CARGO_PKG_VERSION"));
 pub(crate) const JSON_BODY_LIMIT: usize = 16 * 1024 * 1024;
 #[cfg(test)]
 pub(crate) const ARTWORK_BODY_LIMIT: usize = 20 * 1024 * 1024;

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { I18nProvider } from '@/components/I18nProvider';
-import { DeepLinkConfirmModal, type PendingDeepLinkRequest } from '@/components/DeepLinkConfirmModal';
+
 import { FusionGameDetailsModal } from '@/components/FusionGameDetailsModal';
 import { SettingsModal } from '@/components/SettingsModal';
 import { DownloadsScreen } from '@/components/dashboard/DownloadsScreen';
@@ -13,6 +13,7 @@ import { TopChrome } from '@/components/dashboard/TopChrome';
 import type { BusyAction, UpdatePanelState } from '@/components/dashboard/types';
 import { composeHomeRails, cssEscape, normalizeUpdateCheckError, safeDecodeURIComponent } from '@/components/dashboard/utils';
 import { AppShell } from '@/components/shell/AppShell';
+import { StudioScreen } from '@/components/studio/StudioScreen';
 import { collectionTargetForId, type CollectionTarget } from '@/components/shell/CockpitPanels';
 import { useGamepad } from '@/hooks/useGamepad';
 import { api } from '@/lib/api';
@@ -29,7 +30,7 @@ import {
 } from '@/lib/unifiedLibrary';
 import { useFusionSourceStore, isFusionOperationTerminal } from '@/stores/fusionSourceStore';
 import { useLauncherStore, type LauncherView } from '@/stores/launcherStore';
-import type { DeepLinkAction, HealthReport } from '@/types/app';
+import type { HealthReport } from '@/types/app';
 import { fusionGameKey, type FusionCatalogEntry, type FusionOperationProgress } from '@/types/fusionSource';
 
 interface DashboardProps {
@@ -37,13 +38,17 @@ interface DashboardProps {
   initialHydrated?: boolean;
   message: string | null;
   onRefresh: () => Promise<void>;
+  requestedGameKey: string | null;
+  onRequestedGameHandled: () => void;
 }
 
 export function Dashboard({
   initialSettings,
   initialHydrated = false,
   message,
-  onRefresh
+  onRefresh,
+  requestedGameKey,
+  onRequestedGameHandled
 }: DashboardProps) {
   const fusionSources = useFusionSourceStore((state) => state.sources);
   const fusionCatalog = useFusionSourceStore((state) => state.catalog);
@@ -73,7 +78,7 @@ export function Dashboard({
   const [launcherMessage, setLauncherMessage] = useState<string | null>(null);
   const [healthReport, setHealthReport] = useState<HealthReport | null>(null);
   const [dataReady, setDataReady] = useState(initialHydrated);
-  const [pendingDeepLink, setPendingDeepLink] = useState<PendingDeepLinkRequest | null>(null);
+
   const [updatePanel, setUpdatePanel] = useState<UpdatePanelState>({
     phase: 'idle',
     report: null,
@@ -82,8 +87,7 @@ export function Dashboard({
 
   const lastFocusedElementRef = useRef<HTMLElement | null>(null);
   const initialHydratedRef = useRef(initialHydrated);
-  const pendingDeepLinkRef = useRef<PendingDeepLinkRequest | null>(pendingDeepLink);
-  pendingDeepLinkRef.current = pendingDeepLink;
+
 
   const locale = settings.language;
   const t = useMemo(() => getUiText(locale), [locale]);
@@ -129,54 +133,13 @@ export function Dashboard({
   }, [refreshLauncherData]);
 
   useEffect(() => {
-    if (!isTauriRuntime()) return;
-
-    let active = true;
-    const unlistenPromise = listen<DeepLinkAction>('fusion:deep-link', async (event) => {
-      if (!active) return;
-      const payload = event.payload;
-      if (pendingDeepLinkRef.current) return;
-
-      if (payload.action === 'addSource') {
-        const { url } = payload.params;
-        let host = 'Unknown';
-        try {
-          host = new URL(url).host;
-        } catch {
-          return;
-        }
-
-        const requestId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `dl-${Date.now()}-${Math.random()}`;
-        setPendingDeepLink({
-          id: requestId,
-          type: 'addSource',
-          url,
-          host,
-          onConfirmSource: async () => {
-            const added = await api.fusionSourceAdd(url);
-            await refreshLauncherData();
-            addActivityEvent({
-              title: t.dashboard.messages.sourceConnected,
-              detail: added.name,
-              tone: 'success'
-            });
-          }
-        });
-      } else if (payload.action === 'play') {
-        const gameId = payload.params.gameId;
-        const entry = fusionCatalog.find((g) => g.gameId === gameId || fusionGameKey(g) === gameId);
-        if (entry) {
-          setActiveView('library');
-          setSelectedFusionKey(fusionGameKey(entry));
-        }
-      }
-    });
-
-    return () => {
-      active = false;
-      void unlistenPromise.then((unlisten) => unlisten());
-    };
-  }, [addActivityEvent, fusionCatalog, refreshLauncherData, setActiveView, t.dashboard.messages.sourceConnected]);
+    if (!requestedGameKey) return;
+    if (fusionCatalog.some((entry) => fusionGameKey(entry) === requestedGameKey)) {
+      setActiveView('library');
+      setSelectedFusionKey(requestedGameKey);
+    }
+    onRequestedGameHandled();
+  }, [fusionCatalog, onRequestedGameHandled, requestedGameKey, setActiveView]);
 
   const selectedFusionGame = selectedFusionKey
     ? fusionCatalog.find((game) => fusionGameKey(game) === selectedFusionKey) ?? null
@@ -424,15 +387,14 @@ export function Dashboard({
       element.setAttribute('data-focus-active', 'true');
       lastFocusedElementRef.current = element;
     }
-  }, [activeView, focusedItemId, fusionCatalog.length, notificationsOpen, selectedFusionKey, settingsOpen, pendingDeepLink]);
+  }, [activeView, focusedItemId, fusionCatalog.length, notificationsOpen, selectedFusionKey, settingsOpen]);
 
   useGamepad({
     focusedItemId,
     setFocusedItemId,
     onActivate: focusActivate,
     onBack: () => {
-      if (pendingDeepLink) setPendingDeepLink(null);
-      else if (selectedFusionKey) setSelectedFusionKey(null);
+      if (selectedFusionKey) setSelectedFusionKey(null);
       else if (notificationsOpen) setNotificationsOpen(false);
       else if (settingsOpen) setSettingsOpen(false);
       else setActiveView('home');
@@ -450,6 +412,17 @@ export function Dashboard({
   });
 
   const bannerMessage = message || launcherMessage;
+
+  const registerBuiltSource = async (distDir: string, sourceId: string) => {
+    const sources = await api.fusionSourceList();
+    const existing = sources.find((source) => source.sourceId.toLowerCase() === sourceId.toLowerCase());
+    if (existing) {
+      if (existing.sourceId === sourceId && existing.localDirectory === distDir) return;
+      throw new Error(t.studio.wizard.sourceBindingConflict);
+    }
+    await api.fusionSourceAddLocal(distDir, sourceId, false, true);
+    await refreshLauncherData();
+  };
 
   return (
     <I18nProvider locale={locale}>
@@ -498,6 +471,21 @@ export function Dashboard({
         />
 
         {bannerMessage && <div className="rh-banner select-text break-words">{bannerMessage}</div>}
+
+        {activeView === 'studio' && (
+          <StudioScreen
+            onFocus={setFocusedItemId}
+            onRegisterBuiltSource={registerBuiltSource}
+            onConnectBuiltSource={async (distDir, sourceId, packageId) => {
+              await registerBuiltSource(distDir, sourceId);
+              setLibraryFilter('all');
+              setLibraryPlatform(null);
+              setLibrarySearch('');
+              setActiveView('library');
+              setSelectedFusionKey(fusionGameKey({ sourceId, gameId: packageId }));
+            }}
+          />
+        )}
 
         {activeView === 'home' && (
           <HomeScreen
@@ -571,12 +559,7 @@ export function Dashboard({
           />
         )}
 
-        {pendingDeepLink && (
-          <DeepLinkConfirmModal
-            request={pendingDeepLink}
-            onClose={() => setPendingDeepLink(null)}
-          />
-        )}
+
       </AppShell>
     </I18nProvider>
   );

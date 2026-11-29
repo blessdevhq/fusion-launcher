@@ -34,6 +34,13 @@ describe('Fusion IPC contracts and source routing', () => {
     ]);
   });
 
+  it('can explicitly require a new source without changing the default folder replacement contract', async () => {
+    await api.fusionSourceAddLocal('F:/Sources/studio', 'studio', false, true);
+    assert.deepEqual(calls, [{ command: 'fusion_source_add_local', args: {
+      directory: 'F:/Sources/studio', expectedSourceId: 'studio', prepareEden: false, createOnly: true
+    } }]);
+  });
+
   it('rejects pasted JSON and preserves transport and validation failures on Fusion source preview', async () => {
     await assert.rejects(api.previewAnySource('{"schema_version":"1.0","source_info":{}}'), /HTTPS URL/);
     assert.equal(calls.length, 0);

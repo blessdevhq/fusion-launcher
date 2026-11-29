@@ -314,6 +314,7 @@ pub async fn fusion_source_add_local(
     directory: String,
     expected_source_id: String,
     prepare_eden: bool,
+    create_only: Option<bool>,
     state: State<'_, AppState>,
     bridge: State<'_, FusionBridge>,
 ) -> Result<DesktopSourceSummary, FusionError> {
@@ -342,7 +343,12 @@ pub async fn fusion_source_add_local(
     })
     .await?;
     candidate
-        .connect(&bridge.0.storage, &expected_source_id, prepare_eden)
+        .connect(
+            &bridge.0.storage,
+            &expected_source_id,
+            prepare_eden,
+            create_only.unwrap_or(false),
+        )
         .await
 }
 
@@ -553,6 +559,13 @@ pub async fn fusion_game_remove(
         .game_remove(&game)
         .await
 }
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExecutableTrustApproval {
+    pub path: String,
+    pub blake3: String,
+}
+
 #[tauri::command]
 pub async fn fusion_game_trust_executable(
     game: QualifiedGameId,
@@ -565,6 +578,25 @@ pub async fn fusion_game_trust_executable(
         .service(&state, Some(&game))
         .await?
         .game_trust_executable(&game, &path, &blake3)
+        .await
+}
+#[tauri::command]
+pub async fn fusion_game_trust_executables(
+    game: QualifiedGameId,
+    files: Vec<ExecutableTrustApproval>,
+    state: State<'_, AppState>,
+    bridge: State<'_, FusionBridge>,
+) -> Result<(), FusionError> {
+    bridge
+        .service(&state, Some(&game))
+        .await?
+        .game_trust_executables(
+            &game,
+            files
+                .into_iter()
+                .map(|file| (file.path, file.blake3))
+                .collect(),
+        )
         .await
 }
 #[tauri::command]

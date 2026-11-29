@@ -40,10 +40,12 @@ export function DeepLinkConfirmModal({ request, onClose }: DeepLinkConfirmModalP
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const activeRequestIdRef = useRef<string>(request.id);
+  const connectingRef = useRef(false);
   const modalRef = useRef<HTMLElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
 
   const handleClose = () => {
+    if (connectingRef.current) return;
     activeRequestIdRef.current = '';
     onClose();
   };
@@ -106,18 +108,20 @@ export function DeepLinkConfirmModal({ request, onClose }: DeepLinkConfirmModalP
 
   const handleConfirmSourceStep2 = async () => {
     const currentId = request.id;
-    if (cooldown || busy) return;
+    if (cooldown || busy || connectingRef.current) return;
     if (!activeRequestIdRef.current || activeRequestIdRef.current !== currentId) return;
+    connectingRef.current = true;
     setBusy(true);
     setErrorMessage(null);
     try {
       await request.onConfirmSource();
-      handleClose();
+      if (activeRequestIdRef.current === currentId) onClose();
     } catch (err) {
       if (activeRequestIdRef.current === currentId) {
         setErrorMessage(err instanceof Error ? err.message : String(err));
       }
     } finally {
+      connectingRef.current = false;
       if (activeRequestIdRef.current === currentId) {
         setBusy(false);
       }
@@ -126,14 +130,14 @@ export function DeepLinkConfirmModal({ request, onClose }: DeepLinkConfirmModalP
 
   return (
     <div className="fixed inset-0 z-[70] grid place-items-center bg-black/75 px-5 backdrop-blur-sm">
-      <section ref={modalRef} role="dialog" aria-modal="true" tabIndex={-1} className="w-full max-w-lg rounded-2xl border border-white/12 bg-fusion-surface/95 p-6 shadow-[0_40px_120px_rgba(0,0,0,0.7)] outline-none">
+      <section ref={modalRef} role="dialog" aria-modal="true" aria-labelledby="deep-link-title" tabIndex={-1} className="w-full max-w-lg rounded-2xl border border-white/12 bg-fusion-surface/95 p-6 shadow-[0_40px_120px_rgba(0,0,0,0.7)] outline-none">
         <header className="flex items-start gap-4">
           <div className="grid h-10 w-10 shrink-0 place-items-center rounded-md bg-amber-400/15 text-amber-200">
             <ShieldAlert className="h-5 w-5" />
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <h2 className="text-xl font-bold tracking-tight text-white">
+              <h2 id="deep-link-title" className="text-xl font-bold tracking-tight text-white">
                 {t.connectSourceTitle}
               </h2>
               <span className="rounded-full border border-white/20 px-2 py-0.5 text-[11px] font-medium text-white/60">
@@ -147,6 +151,7 @@ export function DeepLinkConfirmModal({ request, onClose }: DeepLinkConfirmModalP
           <button
             ref={closeRef}
             onClick={handleClose}
+            disabled={step === 2 && busy}
             className="grid h-9 w-9 place-items-center rounded-md border border-white/10 text-white/60 transition hover:text-white"
             title={t.cancel}
           >
@@ -243,6 +248,7 @@ export function DeepLinkConfirmModal({ request, onClose }: DeepLinkConfirmModalP
               <button
                 type="button"
                 onClick={handleClose}
+                disabled={busy}
                 className="rounded-lg border border-white/15 px-4 py-2 text-sm font-medium text-white/80 transition hover:bg-white/5 hover:text-white"
               >
                 {t.cancel}
@@ -252,6 +258,7 @@ export function DeepLinkConfirmModal({ request, onClose }: DeepLinkConfirmModalP
             {step === 1 ? (
               <button
                 type="button"
+                data-testid="deep-link-inspect"
                 disabled={cooldown || busy}
                 onClick={handleInspectSourceStep1}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold transition ${
@@ -266,6 +273,7 @@ export function DeepLinkConfirmModal({ request, onClose }: DeepLinkConfirmModalP
             ) : (
               <button
                 type="button"
+                data-testid="deep-link-connect"
                 disabled={cooldown || busy}
                 onClick={handleConfirmSourceStep2}
                 className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${

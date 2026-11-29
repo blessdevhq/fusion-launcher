@@ -80,6 +80,40 @@ fn desktop_native_fixture() {
 }
 
 #[tokio::test]
+async fn desktop_create_only_connection_preserves_the_existing_binding() {
+    let root = tempfile::tempdir().unwrap();
+    let first = build(root.path(), "1", "owned");
+    let second = build(root.path(), "2", "owned");
+    let library = root.path().join("library");
+    let storage = Arc::new(SqliteFusionStorage::new(Arc::new(Mutex::new(
+        RepositoryStore::open(&root.path().join("desktop.sqlite")).unwrap(),
+    ))));
+    let open = |directory: &Path| {
+        LocalSourceCandidate::open(
+            directory,
+            &library,
+            storage.clone(),
+            environment(root.path()),
+        )
+        .unwrap()
+    };
+    open(&first)
+        .connect(&storage, "owned", true, true)
+        .await
+        .unwrap();
+    assert!(matches!(
+        open(&second).connect(&storage, "owned", false, true).await,
+        Err(FusionError {
+            code: ErrorCode::DuplicateId,
+            ..
+        })
+    ));
+    let binding = storage.local_source("owned").unwrap().unwrap();
+    assert_eq!(Path::new(&binding.directory), first);
+    assert!(binding.prepare_eden);
+}
+
+#[tokio::test]
 async fn desktop_local_import_restart_launch_update_and_rollback() {
     let root = tempfile::tempdir().unwrap();
     let source_one = build(root.path(), "1", "owned");
@@ -101,7 +135,10 @@ async fn desktop_local_import_restart_launch_update_and_rollback() {
         storage.list_sources().unwrap().is_empty(),
         "preview does not connect or install"
     );
-    let connected = candidate.connect(&storage, "owned", true).await.unwrap();
+    let connected = candidate
+        .connect(&storage, "owned", true, false)
+        .await
+        .unwrap();
     assert!(connected.prepare_eden);
     assert!(connected.local_directory.is_some());
     drop(storage);
@@ -180,7 +217,7 @@ async fn desktop_local_import_restart_launch_update_and_rollback() {
     )
     .unwrap();
     assert!(matches!(
-        candidate.connect(&storage, "owned", true).await,
+        candidate.connect(&storage, "owned", true, false).await,
         Err(FusionError {
             code: ErrorCode::OperationInProgress,
             ..
@@ -200,7 +237,7 @@ async fn desktop_local_import_restart_launch_update_and_rollback() {
         environment(root.path()),
     )
     .unwrap()
-    .connect(&storage, "owned", true)
+    .connect(&storage, "owned", true, false)
     .await
     .unwrap();
     assert!(
@@ -246,7 +283,7 @@ async fn desktop_local_import_restart_launch_update_and_rollback() {
     assert!(matches!(
         LocalSourceCandidate::open(&other, &library, storage.clone(), environment(root.path()))
             .unwrap()
-            .connect(&storage, "owned", false)
+            .connect(&storage, "owned", false, false)
             .await,
         Err(FusionError {
             code: ErrorCode::SnapshotConflict,

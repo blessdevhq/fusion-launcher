@@ -20,6 +20,10 @@ const VIEW_HINTS: Record<LauncherView, Array<{ key: string; label: HintLabel; to
     { key: 'A', label: 'action', tone: 'primary' },
     { key: 'B', label: 'home', tone: 'quiet' },
     { key: 'X', label: 'retry', tone: 'cool' }
+  ],
+  studio: [
+    { key: 'A', label: 'select', tone: 'primary' },
+    { key: 'B', label: 'home', tone: 'quiet' }
   ]
 };
 

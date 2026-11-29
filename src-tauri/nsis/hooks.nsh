@@ -36,6 +36,27 @@
   Delete "$INSTDIR\redist\vc_redist.x64.exe"
   RMDir "$INSTDIR\redist"
 
+  ; Make the first protocol activation possible before the app has ever run.
+  ; An unrelated handler is not ours to overwrite.
+  ClearErrors
+  ReadRegStr $0 HKCU "Software\Classes\fusion\shell\open\command" ""
+  IfErrors fl_register_protocol fl_protocol_done
+  fl_register_protocol:
+    WriteRegStr HKCU "Software\Classes\fusion" "" "URL:Fusion Protocol"
+    WriteRegStr HKCU "Software\Classes\fusion" "URL Protocol" ""
+    WriteRegStr HKCU "Software\Classes\fusion\shell\open\command" "" '$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\"'
+  fl_protocol_done:
+
   Pop $1
+  Pop $0
+!macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  Push $0
+  ReadRegStr $0 HKCU "Software\Classes\fusion\shell\open\command" ""
+  ; Remove only the association owned by this install, never another handler.
+  StrCmp $0 '$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\"' 0 fl_deep_link_done
+    DeleteRegKey HKCU "Software\Classes\fusion"
+  fl_deep_link_done:
   Pop $0
 !macroend

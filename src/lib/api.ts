@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { fusionPreviewApi } from './fusionPreviewData.ts';
 import type { FusionCatalogEntry, FusionSourcePreview, FusionSourceSummary, FusionGameState, FusionGameOptions, FusionInstallInput, FusionOperationProgress, FusionCrashReport, FusionSaveSnapshotInventory, SourcePreview, SourceSummary } from '../types/fusionSource.ts';
 import type { DeepLinkAction, DiagnosticsBundle, DiagnosticsPaths, HealthReport, UpdateCheckReport } from '../types/app.ts';
+import type { SteamAppMetadata, SteamSearchHit } from '../types/fusionSource.ts';
 import { isPreviewRuntime, isTauriRuntime, requireDesktopBridge } from './runtime.ts';
 
 type PreviewHandler = (args: Record<string, unknown>) => Promise<unknown>;
@@ -61,8 +62,10 @@ export const api = {
   fusionSourcePreviewLocal(directory: string) {
     return call<FusionSourcePreview>('fusion_source_preview_local', { directory });
   },
-  fusionSourceAddLocal(directory: string, expectedSourceId: string, prepareEden = false) {
-    return call<FusionSourceSummary>('fusion_source_add_local', { directory, expectedSourceId, prepareEden });
+  fusionSourceAddLocal(directory: string, expectedSourceId: string, prepareEden = false, createOnly = false) {
+    return call<FusionSourceSummary>('fusion_source_add_local', {
+      directory, expectedSourceId, prepareEden, ...(createOnly ? { createOnly } : {})
+    });
   },
   fusionSourcePreview(input: string) {
     return call<FusionSourcePreview>('fusion_source_preview', { url: input });
@@ -139,6 +142,15 @@ export const api = {
   },
   parseDeepLink(uri: string) {
     return call<DeepLinkAction>('parse_deep_link', { uri });
+  },
+  takePendingDeepLinks(limit: number) {
+    return call<DeepLinkAction[]>('take_pending_deep_links', { limit });
+  },
+  fusionSteamSearch(query: string, locale?: string) {
+    return call<SteamSearchHit[]>('fusion_steam_search', { query, locale: locale ?? null });
+  },
+  fusionSteamAppDetails(appId: string, locale?: string) {
+    return call<SteamAppMetadata>('fusion_steam_app_details', { appId, locale: locale ?? null });
   },
   registerDeepLinkProtocol() {
     return call<void>('register_deep_link_protocol');
