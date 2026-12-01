@@ -14,6 +14,8 @@ jobs:
   release:
     runs-on: windows-2022
     timeout-minutes: 60
+    env:
+      RUST_TEST_THREADS: '4'
 
     steps:
       - name: Checkout

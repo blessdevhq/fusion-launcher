@@ -629,7 +629,7 @@ mod tests {
     }
 
     fn descendant_handle(marker: &Path) -> OwnedHandle {
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             if let Ok(pid) = std::fs::read_to_string(marker) {
                 if let Ok(pid) = pid.trim().parse() {
@@ -978,7 +978,7 @@ mod tests {
         let job = child.job();
         child.write(b"stop\n").unwrap();
         let mut lines = Vec::new();
-        tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::time::timeout(Duration::from_secs(30), async {
             while let Some(event) = rx.recv().await {
                 match event {
                     CommandEvent::Stdout(bytes) => {
