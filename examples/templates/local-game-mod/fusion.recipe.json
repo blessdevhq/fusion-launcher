@@ -1,0 +1,50 @@
+{
+  "source_info": {
+    "id": "your-author-local-game-source",
+    "name": "Local Game Mod Example",
+    "maintainer": "Replace with your name or handle"
+  },
+  "base_url": "https://owner.github.io/local-game-mod/",
+  "packages": [
+    {
+      "id": "local-game-mod",
+      "title": "Local Game Mod Example",
+      "version": "1.0.0",
+      "capabilities": {
+        "required": ["core.layers.v1", "vfs.hardlink.v1", "local_locator.v1", "persistence.saves.v1"],
+        "optional": []
+      },
+      "layers": [
+        {
+          "id": "base-game",
+          "kind": "base",
+          "local_locator": {
+            "reference_dir": "./private-base",
+            "store": "manual",
+            "path_hints": [],
+            "key_files": [{ "path": "game.exe", "role": "main_executable" }]
+          }
+        },
+        {
+          "id": "local-data",
+          "kind": "base",
+          "mount_path": "local-data",
+          "user_provided": {
+            "archive": "raw",
+            "instructions": "Select your own required settings file. For this example only, select a text file you created and use settings.txt as the file name in the workspace."
+          }
+        },
+        {
+          "id": "my-mod",
+          "kind": "mod",
+          "local_path": "./mod-files",
+          "archive": "zip",
+          "mount_path": "mods/my-mod",
+          "depends_on": ["base-game"]
+        }
+      ],
+      "persistence": { "data_paths": ["workspace/saves"] },
+      "launch": { "id": "default", "executable": "game.exe", "args": [], "role": "primary" }
+    }
+  ]
+}

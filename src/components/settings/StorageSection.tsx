@@ -18,15 +18,15 @@ export function StorageSection({
 }) {
   const { t } = useI18n();
   const managedRoot = libraryRoot || t.common.loading;
-  const gamesRoot = libraryRoot ? appendPath(libraryRoot, 'Games') : t.common.loading;
-  const emulatorsRoot = libraryRoot ? appendPath(libraryRoot, 'Emulators') : t.common.loading;
-  const systemRoot = libraryRoot ? appendPath(libraryRoot, 'System') : t.common.loading;
+  const casRoot = libraryRoot ? appendPath(appendPath(libraryRoot, '.fusion-source'), 'cas') : t.common.loading;
+  const workspacesRoot = libraryRoot ? appendPath(appendPath(libraryRoot, '.fusion-source'), 'workspaces') : t.common.loading;
+  const persistenceRoot = libraryRoot ? appendPath(appendPath(libraryRoot, '.fusion-source'), 'persistence') : t.common.loading;
 
   return (
     <section className="grid gap-4">
       <div>
-          <div className="text-sm font-semibold text-fusion-accent">{t.settings.storage.title}</div>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-white/[0.52]">
+        <div className="text-sm font-semibold text-fusion-accent">{t.settings.storage.title}</div>
+        <p className="mt-2 max-w-2xl text-sm leading-6 text-white/[0.52]">
           {t.settings.storage.copy}
         </p>
       </div>
@@ -55,10 +55,10 @@ export function StorageSection({
         </div>
       </label>
       <div className="grid gap-3 lg:grid-cols-2">
-        <PathCard label="Library root" value={managedRoot} />
-        <PathCard label="Games" value={gamesRoot} />
-        <PathCard label="Emulators" value={emulatorsRoot} />
-        <PathCard label="System" value={systemRoot} />
+        <PathCard label={t.settings.storage.libraryFolder} value={managedRoot} />
+        <PathCard label={t.settings.storage.casObjects} value={casRoot} />
+        <PathCard label={t.settings.storage.workspaces} value={workspacesRoot} />
+        <PathCard label={t.settings.storage.persistence} value={persistenceRoot} />
         <PathCard label={t.settings.storage.appData} value={appDataDir || t.common.loading} />
         <PathCard label={t.settings.storage.logs} value={logPath || t.common.loading} />
       </div>

@@ -1,72 +1,62 @@
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 mod app_update;
-mod archive;
-mod builtin_demo;
 mod commands;
-mod downloads;
-mod emulator_profiles;
-mod game_files;
-mod github_resolver;
-mod launcher;
+pub mod deep_link;
+pub use fusion_source_core as fusion_source;
+pub(crate) use fusion_source_core::{net, storage, torrent_engine};
 mod libtorrent_engine;
+mod local_sources;
 mod logging;
-mod manifest;
-mod net;
-mod orchestrator;
-mod rom_hasher;
-mod schema;
-mod scraper;
-mod scrapers;
-mod security;
-mod setup_profiles;
-mod storage;
-mod torrent;
-mod torrent_engine;
+#[cfg(windows)]
+mod windows_sidecar;
 
 use storage::RepositoryStore;
-use torrent::TorrentManager;
 
 #[derive(Clone)]
 pub struct AppState {
     pub store: Arc<Mutex<RepositoryStore>>,
     /// Roaming AppData: SQLite DB, logs, and config live here.
     pub data_dir: PathBuf,
-    /// Default root for large managed content (Emulators/Games/System/Temp),
-    /// `AppData\Local` unless overridden by the `library_root` config key.
+    /// Default root for large managed Fusion Content (`AppData\Local` unless
+    /// overridden by the `library_root` config key).
     pub local_data_dir: PathBuf,
-    /// `None` when the torrent engine failed to start this session. Direct HTTP
-    /// downloads keep working.
-    pub torrents: Option<TorrentManager>,
-    pub running_games: Arc<Mutex<HashMap<String, u32>>>,
-    pub library_scrape: scraper::LibraryScrapeRuntime,
-}
-
-impl AppState {
-    /// Returns the torrent engine, or a user-facing error if it could not be
-    /// initialized this session. Callers that need magnet/torrent support use
-    /// `state.torrents()?`; everything else stays unaffected.
-    pub fn torrents(&self) -> Result<&TorrentManager, String> {
-        self.torrents.as_ref().ok_or_else(|| {
-            "Torrent engine is unavailable for this session, so magnet downloads are disabled. \
-             Restart Fusion Launcher to try again."
-                .to_string()
-        })
-    }
 }
 
 pub fn run() {
+    let incoming_deep_links = deep_link::collect_deep_links_from_args(std::env::args().skip(1));
+    let ipc_dir = deep_link::default_ipc_dir();
+    if deep_link::try_forward_to_running_instance(&ipc_dir, &incoming_deep_links) {
+        return;
+    }
+    let _instance = match deep_link::try_claim_instance(&ipc_dir) {
+        Ok(Some(owner)) => owner,
+        Ok(None) => {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+            while std::time::Instant::now() < deadline {
+                if deep_link::try_forward_to_running_instance(&ipc_dir, &incoming_deep_links) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            eprintln!("Fusion Launcher is already starting or its IPC is unavailable.");
+            return;
+        }
+        Err(error) => {
+            eprintln!("Fusion Launcher instance could not be secured: {error}");
+            return;
+        }
+    };
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .setup(|app| {
+        .setup(move |app| {
             let data_dir = app
                 .path()
                 .app_data_dir()
@@ -80,149 +70,107 @@ pub fn run() {
                 .map_err(|error| setup_error(error.to_string()))?;
             let database_path = prepare_database_path(&data_dir).map_err(setup_error)?;
             logging::initialize(&data_dir);
-            let mut repository_store =
-                RepositoryStore::open(&database_path).map_err(setup_error)?;
-            // Large content lives under the library root: the `library_root`
-            // config override if set, else `AppData\Local`. The DB/logs/config
-            // stay in Roaming (`data_dir`).
-            let library_root = repository_store
-                .get_config("library_root")
-                .ok()
-                .flatten()
-                .map(PathBuf::from)
-                .unwrap_or_else(|| local_data_dir.clone());
-            match commands::repair_library_state(&mut repository_store, &library_root) {
-                Ok(report) if report.repaired => {
-                    logging::log_event(
-                        &data_dir,
-                        "library_repaired",
-                        &[(
-                            "repository_id",
-                            report.repository_id.as_deref().unwrap_or(""),
-                        )],
-                    );
-                }
-                Ok(_) => {}
-                Err(message) => {
-                    logging::log_event(
-                        &data_dir,
-                        "library_repair_failed",
-                        &[("message", message.as_str())],
-                    );
-                }
-            }
+            let repository_store = RepositoryStore::open(&database_path).map_err(setup_error)?;
             let store = Arc::new(Mutex::new(repository_store));
-            // Torrent startup is best-effort: a failure here must not stop the
-            // launcher from opening. The libtorrent sidecar is spawned lazily per
-            // download, so this rarely fails; direct HTTP downloads and the rest
-            // of the app work regardless.
-            let torrents = match tauri::async_runtime::block_on(TorrentManager::new(
-                library_root.clone(),
-                Arc::clone(&store),
-                app.handle().clone(),
-            )) {
-                Ok(manager) => Some(manager),
-                Err(message) => {
-                    logging::log_event(
-                        &data_dir,
-                        "torrent_init_failed",
-                        &[("message", message.as_str())],
-                    );
-                    None
-                }
-            };
 
             let app_state = AppState {
                 store,
                 data_dir,
                 local_data_dir,
-                torrents,
-                running_games: Arc::new(Mutex::new(HashMap::new())),
-                library_scrape: scraper::LibraryScrapeRuntime::new(),
             };
             app.manage(app_state.clone());
+            app.manage(
+                commands::fusion_source::FusionBridge::new(app.handle(), &app_state)
+                    .map_err(|error| setup_error(error.to_string()))?,
+            );
 
-            // Background cover backfill: fill in missing cover art for catalog
-            // games on launch. No-op without a SteamGridDB key, and capped so a
-            // large catalog never triggers a giant scrape.
-            scraper::auto_scrape_missing_artwork(app.handle().clone(), app_state);
+            #[cfg(windows)]
+            let _ = deep_link::register_windows_protocol();
+
+            let pending_deep_links = deep_link::PendingDeepLinks::default();
+            pending_deep_links.enqueue(
+                incoming_deep_links
+                    .iter()
+                    .filter_map(|uri| deep_link::parse_deep_link(uri).ok()),
+            );
+            app.manage(pending_deep_links);
+
+            let app_handle = app.handle().clone();
+            let listener_guard = deep_link::start_instance_listener(&ipc_dir, move |actions| {
+                if let Some(window) = app_handle.get_webview_window("main") {
+                    let _ = window.unminimize();
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+                let pending = app_handle.state::<deep_link::PendingDeepLinks>();
+                let accepted = pending.enqueue(actions);
+                if accepted {
+                    let _ = app_handle.emit_to("main", "fusion:deep-link", ());
+                }
+                accepted
+            })
+            .map_err(setup_error)?;
+            app.manage(listener_guard);
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            commands::preview_repository,
-            commands::preview_repository_file,
-            commands::preview_builtin_demo_repository,
-            commands::preview_source,
-            commands::add_source,
-            commands::connect_repository,
-            commands::connect_repository_file,
-            commands::connect_builtin_demo_repository,
-            commands::repair_library,
-            commands::refresh_repository,
-            commands::get_onboarding_state,
-            commands::list_repositories,
-            commands::disconnect_repository,
-            commands::get_catalog,
-            commands::get_game,
-            commands::scrape_game,
-            commands::get_scrape_state,
-            commands::list_scrape_candidates,
-            commands::apply_scrape_override,
-            commands::save_manual_metadata,
-            commands::clear_scrape_override,
-            commands::save_screenscraper_credentials,
-            commands::get_screenscraper_status,
-            commands::save_steamgriddb_key,
-            commands::get_steamgriddb_status,
-            commands::scrape_library,
-            commands::cancel_library_scrape,
-            commands::check_requirements,
-            commands::get_library_statuses,
-            commands::list_platform_setup_profiles,
-            commands::get_game_setup_state,
-            commands::install_profile_emulator,
-            commands::remove_profile_emulator,
-            commands::select_profile_emulator,
-            commands::import_profile_system_file,
-            commands::list_emulator_configs,
-            commands::save_emulator_config,
-            commands::validate_emulator_config,
-            commands::delete_emulator_config,
-            commands::download_asset,
-            commands::import_asset_file,
-            commands::import_game_file,
-            commands::download_game,
-            commands::start_game_download,
-            commands::trust_executable,
-            commands::get_download_root,
-            commands::set_download_root,
+            commands::fusion_source::fusion_source_preview,
+            commands::fusion_source::fusion_source_preview_local,
+            commands::fusion_source::fusion_source_add_local,
+            commands::fusion_source::fusion_source_add,
+            commands::fusion_source::fusion_source_list,
+            commands::fusion_source::fusion_source_refresh,
+            commands::fusion_source::fusion_source_remove,
+            commands::fusion_source::fusion_source_list_catalog,
+            commands::fusion_source::fusion_game_get_state,
+            commands::fusion_source::fusion_game_list_save_snapshots,
+            commands::fusion_source::fusion_game_create_save_snapshot,
+            commands::fusion_source::fusion_game_restore_save_snapshot,
+            commands::fusion_source::fusion_game_set_options,
+            commands::fusion_source::fusion_game_install,
+            commands::fusion_source::fusion_game_update,
+            commands::fusion_source::fusion_game_cancel,
+            commands::fusion_source::fusion_game_rollback,
+            commands::fusion_source::fusion_game_launch,
+            commands::fusion_source::fusion_game_remove,
+            commands::fusion_source::fusion_game_trust_executable,
+            commands::fusion_source::fusion_game_trust_executables,
+            commands::fusion_source::fusion_crash_preview,
+            commands::fusion_source::fusion_crash_send,
+            commands::fusion_source::fusion_crash_discard,
+            commands::fusion_studio::fusion_studio_init,
+            commands::fusion_studio::fusion_studio_keygen,
+            commands::fusion_studio::fusion_studio_inspect,
+            commands::fusion_studio::fusion_studio_pack,
+            commands::fusion_studio::fusion_studio_test,
+            commands::fusion_studio::fusion_studio_publish,
+            commands::fusion_studio::fusion_studio_inspect_folder,
+            commands::fusion_studio::fusion_studio_quick_build,
+            commands::fusion_studio::fusion_studio_list_projects,
+            commands::fusion_studio::fusion_studio_open_folder,
+            commands::fusion_studio::fusion_studio_delete_project,
+            commands::fusion_studio::fusion_studio_publish_project,
+            commands::fusion_studio::fusion_studio_github_status,
+            commands::fusion_studio::fusion_studio_github_device_start,
+            commands::fusion_studio::fusion_studio_github_device_poll,
+            commands::fusion_studio::fusion_studio_github_logout,
+            commands::fusion_studio::fusion_studio_deploy_github_pages,
+            commands::studio_recipe_editor::fusion_studio_load_project_recipe,
+            commands::studio_recipe_editor::fusion_studio_inspect_layer_source,
+            commands::studio_recipe_editor::fusion_studio_save_project_recipe,
+            commands::steam_metadata::fusion_steam_search,
+            commands::steam_metadata::fusion_steam_app_details,
+            commands::steam_metadata::fusion_open_external_url,
+            commands::parse_deep_link,
+            commands::take_pending_deep_links,
+            commands::register_deep_link_protocol,
             commands::get_library_root,
             commands::set_library_root,
-            commands::remove_game,
-            commands::remove_download,
-            commands::redownload_asset,
-            commands::open_game_folder,
-            commands::open_download_folder,
-            commands::open_emulator_folder,
             commands::open_logs_folder,
             commands::run_health_check,
             commands::get_diagnostics_paths,
             commands::get_diagnostics_bundle,
-            launcher::launch_game,
-            manifest::fetch_manifest,
-            orchestrator::install_game,
-            orchestrator::install_game_from_manifest,
-            orchestrator::add_manifest_source,
-            orchestrator::install_emulator,
-            orchestrator::get_emulator_status,
-            orchestrator::get_emulator_install_status,
-            torrent::start_magnet_download,
-            torrent::get_torrent_status,
-            torrent::get_game_download,
-            torrent::list_torrent_downloads,
-            torrent::pause_download,
-            torrent::resume_download,
-            torrent::cancel_download,
             app_update::check_app_update,
             app_update::install_app_update
         ])

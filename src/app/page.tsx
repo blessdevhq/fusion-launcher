@@ -2,44 +2,53 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Dashboard } from '@/components/Dashboard';
+import { DeepLinkConfirmModal } from '@/components/DeepLinkConfirmModal';
 import { I18nProvider } from '@/components/I18nProvider';
 import { OnboardingWizard } from '@/components/OnboardingWizard';
 import { api } from '@/lib/api';
+import { useFusionSourceStore } from '@/stores/fusionSourceStore';
+import { useLauncherStore } from '@/stores/launcherStore';
 import { DEFAULT_SETTINGS, loadSettings, type AppSettings } from '@/lib/settings';
-import type { CatalogGame, OnboardingState, RepositorySummary } from '@/types/repository';
+import { getUiText } from '@/lib/i18n';
+import { dismissDeepLink, startDeepLinkInbox, useDeepLinkInbox } from '@/lib/deepLinkInbox';
+import { fusionGameKey } from '@/types/fusionSource';
 
 export default function HomePage() {
-  const [repositories, setRepositories] = useState<RepositorySummary[]>([]);
-  const [catalog, setCatalog] = useState<CatalogGame[]>([]);
-  const [onboardingState, setOnboardingState] = useState<OnboardingState | null>(null);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState<string | null>(null);
+  const [inOnboarding, setInOnboarding] = useState(false);
+  const [requestedGameKey, setRequestedGameKey] = useState<string | null>(null);
+  const nextLink = useDeepLinkInbox((state) => state.queue[0]);
+  const linkError = useDeepLinkInbox((state) => state.error);
+
+  const fusionSources = useFusionSourceStore((state) => state.sources);
+  const fusionCatalog = useFusionSourceStore((state) => state.catalog);
+
+  const syncFusionData = useCallback(async () => {
+    const [nextSettings, nextFusionSources, nextFusionCatalog] = await Promise.all([
+      loadSettings().catch(() => DEFAULT_SETTINGS),
+      api.fusionSourceList(),
+      api.fusionSourceListCatalog()
+    ]);
+    setSettings(nextSettings);
+    useLauncherStore.getState().setSettings(nextSettings);
+    useFusionSourceStore.getState().setSourcesAndCatalog(nextFusionSources, nextFusionCatalog);
+    return nextFusionSources;
+  }, []);
 
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      await api.repairLibrary();
-      const [nextRepositories, nextCatalog, nextOnboardingState, nextSettings] = await Promise.all([
-        api.listRepositories(),
-        api.getCatalog(),
-        api.getOnboardingState(),
-        loadSettings().catch(() => DEFAULT_SETTINGS)
-      ]);
-      setRepositories(nextRepositories);
-      setCatalog(nextCatalog);
-      setOnboardingState(nextOnboardingState);
-      setSettings(nextSettings);
+      const nextFusionSources = await syncFusionData();
+      setInOnboarding(nextFusionSources.length === 0);
       setMessage(null);
     } catch (error) {
-      setRepositories([]);
-      setCatalog([]);
-      setOnboardingState(null);
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [syncFusionData]);
 
   useEffect(() => {
     reload();
@@ -49,10 +58,19 @@ export default function HomePage() {
     document.documentElement.lang = settings.language;
   }, [settings.language]);
 
-  const disconnectRepository = async (repositoryId: string) => {
-    await api.disconnectRepository(repositoryId);
-    await reload();
-  };
+  useEffect(startDeepLinkInbox, []);
+
+  const action = nextLink?.link;
+  const clearRequestedGame = useCallback(() => setRequestedGameKey(null), []);
+  useEffect(() => {
+    if (loading || !nextLink || (nextLink.link.action !== 'play' && nextLink.link.action !== 'install')) return;
+    if (nextLink.link.action === 'play') {
+      const id = nextLink.link.params.gameId;
+      const matches = fusionCatalog.filter((game) => game.gameId === id || fusionGameKey(game) === id);
+      if (matches.length === 1) setRequestedGameKey(fusionGameKey(matches[0]));
+    }
+    dismissDeepLink(nextLink.id);
+  }, [fusionCatalog, loading, nextLink]);
 
   if (loading) {
     return (
@@ -66,32 +84,54 @@ export default function HomePage() {
     );
   }
 
-  // First run shows onboarding only until a source is connected. Metadata and
-  // emulator setup are no longer gates here: the emulator installs on demand
-  // when a game is installed, and metadata is configured in Settings.
-  if (repositories.length === 0) {
-    return (
+  const sourceUrl = action?.action === 'addSource' ? action.params.url : action?.action === 'preset' ? action.params.source : null;
+  return (
+    <>
+    {inOnboarding ? (
       <I18nProvider locale={settings.language}>
         <OnboardingWizard
-          state={onboardingState}
-          catalog={catalog}
+          sourcesCount={fusionSources.length}
+          catalogCount={fusionCatalog.length}
           settings={settings}
-          initialMessage={message}
+          initialMessage={message ?? linkError}
           onSettingsChange={setSettings}
-          onReload={reload}
+          onSyncSources={async () => {
+            await syncFusionData();
+          }}
+          onComplete={reload}
         />
       </I18nProvider>
-    );
-  }
-
-  return (
+    ) : (
     <Dashboard
       initialSettings={settings}
-      catalog={catalog}
-      repositories={repositories}
-      message={message}
-      onDisconnectRepository={disconnectRepository}
+      initialHydrated={message === null}
+      message={message ?? linkError}
       onRefresh={reload}
+      requestedGameKey={requestedGameKey}
+      onRequestedGameHandled={clearRequestedGame}
     />
+    )}
+    {nextLink && sourceUrl && (
+      <DeepLinkConfirmModal key={nextLink.id} onClose={() => dismissDeepLink(nextLink.id)} request={{
+        id: String(nextLink.id),
+        type: 'addSource',
+        url: sourceUrl,
+        host: new URL(sourceUrl).host,
+        onConfirmSource: async () => {
+          const added = await api.fusionSourceAdd(sourceUrl);
+          const text = getUiText(settings.language);
+          useLauncherStore.getState().addActivityEvent({ title: text.dashboard.messages.sourceConnected, detail: added.name, tone: 'success' });
+          try {
+            const sources = await syncFusionData();
+            setInOnboarding(sources.length === 0);
+            setMessage(null);
+            if (action?.action === 'preset') setRequestedGameKey(fusionGameKey({ sourceId: added.sourceId, gameId: action.params.gameId }));
+          } catch (error) {
+            setMessage(error instanceof Error ? error.message : String(error));
+          }
+        }
+      }} />
+    )}
+    </>
   );
 }

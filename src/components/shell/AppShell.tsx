@@ -7,8 +7,8 @@ import type { ReactNode } from 'react';
 
 interface AppShellProps {
   activeView: LauncherView;
-  repositoriesCount: number;
-  activeDownloadsCount: number;
+  sourcesCount: number;
+  activeOperationsCount: number;
   onNavigate: (view: LauncherView) => void;
   onOpenSettings: () => void;
   onFocus: (focusId: string) => void;
@@ -17,8 +17,8 @@ interface AppShellProps {
 
 export function AppShell({
   activeView,
-  repositoriesCount,
-  activeDownloadsCount,
+  sourcesCount,
+  activeOperationsCount,
   onNavigate,
   onOpenSettings,
   onFocus,
@@ -29,8 +29,8 @@ export function AppShell({
       <div className="rh-app-grid">
         <Sidebar
           activeView={activeView}
-          repositoriesCount={repositoriesCount}
-          activeDownloadsCount={activeDownloadsCount}
+          sourcesCount={sourcesCount}
+          activeOperationsCount={activeOperationsCount}
           onNavigate={onNavigate}
           onOpenSettings={onOpenSettings}
           onFocus={onFocus}

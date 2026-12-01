@@ -1,0 +1,72 @@
+{
+  "source_info": {
+    "id": "fusion-ref-ai-tool",
+    "name": "Fusion Reference: Portable AI Tool",
+    "maintainer": "Fusion Community"
+  },
+  "base_url": "https://blessdevhq.github.io/fusion-ref-ai-tool/",
+  "packages": [
+    {
+      "id": "local-whisper-studio",
+      "title": "Local Whisper Studio (Portable Reference)",
+      "version": "1.0.0",
+      "metadata": {
+        "category": "ai-tool",
+        "summary": "Portable offline speech-to-text tool reference Source with isolated user config, optional preset pack, and persistent model directories.",
+        "homepage_url": "https://github.com/blessdevhq/fusion-launcher",
+        "license": "MIT",
+        "tags": ["ai", "audio", "portable", "offline"]
+      },
+      "capabilities": {
+        "required": [
+          "core.layers.v1",
+          "vfs.hardlink.v1",
+          "core.config_templates.v1",
+          "persistence.saves.v1"
+        ],
+        "optional": []
+      },
+      "layers": [
+        {
+          "id": "app-runtime",
+          "title": "Core Runtime",
+          "description": "Synthetic portable tool runtime stub for reference packaging and verification.",
+          "kind": "runtime",
+          "local_path": "./payload/runtime",
+          "archive": "zip",
+          "mount_path": "app",
+          "auto_main_executable": true
+        },
+        {
+          "id": "prompt-presets",
+          "title": "Prompt & Model Presets",
+          "description": "Optional offline prompt preset pack.",
+          "kind": "addon",
+          "depends_on": ["app-runtime"],
+          "local_path": "./payload/presets",
+          "archive": "zip",
+          "mount_path": "presets",
+          "optional": true,
+          "default_enabled": false
+        }
+      ],
+      "config_templates": [
+        {
+          "id": "studio-ini",
+          "path": "config/studio.ini",
+          "format": "ini",
+          "template": "[Addons]\nprompt_presets={{ADDON_ENABLED:prompt-presets}}\n"
+        }
+      ],
+      "persistence": {
+        "data_paths": ["workspace/userdata", "workspace/models"]
+      },
+      "launch": {
+        "id": "default",
+        "executable": "app/whisper-studio.exe",
+        "args": [],
+        "role": "primary"
+      }
+    }
+  ]
+}

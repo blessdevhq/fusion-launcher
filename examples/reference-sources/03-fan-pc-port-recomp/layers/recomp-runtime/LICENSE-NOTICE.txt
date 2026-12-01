@@ -1,0 +1,2 @@
+Synthetic open-runtime stub for Classic64 Recompiled PC Port reference testing.
+Ships zero copyrighted ROMs, assets, keys, or commercial game binaries.
