@@ -71,3 +71,15 @@ For UI work, read the relevant `design/` contract and `.agents/visual-os/` guida
 - Treat external screenshots/Figma as intent only: do not copy protected assets, CSS, copy, logos or distinctive trade dress.
 - For covered launcher flows, run `npm run mvp:visual`; inspect supported desktop states and report intended visual diffs.
 - Do not autonomously approve new shared visual roles, canonical primitives or future screenshot baselines.
+
+## Git & Branching Policy (STRICT)
+
+Keep the repository clean and release-ready at all times. **No branch sprawl, no worktree farms, no stacked PRs.**
+
+- **Single source of truth (`main`):** Default to working directly on `main` for small fixes, docs, and release prep, or use **at most 1 short-lived branch** for the current task.
+- **Mandatory cleanup immediately after merge:** When a temporary branch is merged into `main`, delete both the local branch and the remote branch on `origin` immediately (`git branch -d <branch>` and `git push origin --delete <branch>`), and switch back to `main`.
+- **Forbidden without explicit user approval:**
+  - Creating multiple parallel branches (`wave*`, `creator/*`, `backup/*`, `wip/*`, subagent branch trees).
+  - Creating `git worktree` checkouts (or launching subagents with `workspace: "branch"` / `"share"`).
+  - Opening stacked or competing pull requests.
+- **Releases:** Cut releases directly from `main` via annotated version tags (`vX.Y.Z`).
