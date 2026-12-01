@@ -163,6 +163,14 @@ if (hasPyInstaller) {
     throw new Error(`PyInstaller did not produce the expected binary: ${built}`);
   }
   copyFileSync(built, dest);
+  const probe = spawnSync(dest, ['--probe'], { cwd: root, encoding: 'utf8' });
+  if (probe.error || probe.status !== 0) {
+    throw new Error(
+      `PyInstaller sidecar self-probe failed (${path.relative(root, dest)} --probe): ` +
+        (probe.error ? probe.error.message : `exit code ${probe.status}`) +
+        `\n${probe.stdout ?? ''}\n${probe.stderr ?? ''}`
+    );
+  }
   console.log(`PyInstaller sidecar built: ${path.relative(root, dest)}`);
 } else {
   console.warn(
