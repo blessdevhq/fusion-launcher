@@ -229,12 +229,7 @@ impl PersistenceManager {
                 if is_reparse(metadata) {
                     let existing = fs::read_link(&target)
                         .map_err(|error| io_error("read save junction", &target, error))?;
-                    let expected = fs::canonicalize(&binding.persistent_path).map_err(|error| {
-                        io_error("resolve save slot", &binding.persistent_path, error)
-                    })?;
-                    if existing != expected
-                        && fs::canonicalize(&existing).ok().as_ref() != Some(&expected)
-                    {
+                    if !save_link_matches(&existing, &binding.persistent_path)? {
                         return Err(invalid("Refusing to replace an unowned save link."));
                     }
                     continue;
@@ -304,11 +299,7 @@ impl PersistenceManager {
             if is_reparse(&metadata) {
                 let actual = fs::read_link(&target)
                     .map_err(|error| io_error("read save link", &target, error))?;
-                let expected = fs::canonicalize(&binding.persistent_path).map_err(|error| {
-                    io_error("resolve save slot", &binding.persistent_path, error)
-                })?;
-                if actual != expected && fs::canonicalize(&actual).ok().as_ref() != Some(&expected)
-                {
+                if !save_link_matches(&actual, &binding.persistent_path)? {
                     return Err(invalid("Refusing to remove an unowned save link."));
                 }
                 if binding.kind == SavePathKind::Directory {
@@ -389,11 +380,7 @@ impl PersistenceManager {
             if is_reparse(&metadata) {
                 let actual = fs::read_link(&target)
                     .map_err(|error| io_error("read current file save link", &target, error))?;
-                let expected = fs::canonicalize(&binding.persistent_path).map_err(|error| {
-                    io_error("resolve file save slot", &binding.persistent_path, error)
-                })?;
-                if actual != expected && fs::canonicalize(&actual).ok().as_ref() != Some(&expected)
-                {
+                if !save_link_matches(&actual, &binding.persistent_path)? {
                     return Err(invalid(
                         "Current file save link points outside its recorded slot.",
                     ));
@@ -633,9 +620,7 @@ impl PersistenceManager {
                 if is_reparse(&metadata) {
                     let actual = fs::read_link(target)
                         .map_err(|error| io_error("read workspace save link", target, error))?;
-                    let expected = fs::canonicalize(&persistent)
-                        .map_err(|error| io_error("resolve save slot", &persistent, error))?;
-                    if actual != expected && actual != persistent {
+                    if !save_link_matches(&actual, &persistent)? {
                         return Err(invalid(
                             "Workspace save link points outside its recorded slot.",
                         ));
@@ -1008,6 +993,21 @@ fn new_id() -> String {
         .unwrap_or_default()
         .as_nanos();
     format!("{nanos:032x}-{:016x}", NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+pub(super) fn save_link_matches(actual: &Path, persistent: &Path) -> Result<bool, FusionError> {
+    let expected = fs::canonicalize(persistent)
+        .map_err(|error| io_error("resolve save slot", persistent, error))?;
+    if actual == expected || actual == persistent {
+        return Ok(true);
+    }
+    if !actual.is_absolute() {
+        return Ok(false);
+    }
+    let actual_plain = fs::symlink_metadata(actual)
+        .ok()
+        .is_some_and(|meta| !is_reparse(&meta));
+    Ok(actual_plain && fs::canonicalize(actual).ok().as_ref() == Some(&expected))
 }
 
 fn is_reparse(metadata: &fs::Metadata) -> bool {
@@ -2035,5 +2035,75 @@ mod tests {
         manager
             .snapshot_manually(workspace, &bindings, &cancel)
             .unwrap();
+    }
+
+    #[test]
+    fn manual_backup_accepts_canonical_link_target_and_rejects_chained_or_external_links() {
+        let (temporary, manager, roots, workspace) = setup();
+        let canonical_library = fs::canonicalize(temporary.path().join("library")).unwrap();
+        let canonical_manager = PersistenceManager::open(
+            &canonical_library,
+            &QualifiedGameId {
+                source_id: "source".into(),
+                package_id: "game".into(),
+            },
+        )
+        .unwrap();
+        let spec = PersistenceSpec {
+            data_paths: vec!["workspace/saves".into()],
+        };
+        let bindings = canonical_manager
+            .prepare(&workspace, &spec, &roots)
+            .unwrap();
+        canonical_manager
+            .bind_workspace(&workspace, &bindings)
+            .unwrap();
+        let save_dir = workspace.join("saves");
+        fs::write(save_dir.join("slot.dat"), b"canonical-alias-save").unwrap();
+
+        canonical_manager
+            .snapshot_manually(&workspace, &bindings, &Cancellation::default())
+            .unwrap();
+
+        // Reject links whose raw reparse target is itself another reparse point
+        // (workspace/saves -> chain -> persistent).
+        unlink_workspace_save_link(&save_dir).unwrap();
+        let chain = temporary.path().join("chain");
+        create_directory_link(&bindings.bindings[0].persistent_path, &chain).unwrap();
+        #[cfg(windows)]
+        {
+            let created = std::process::Command::new("cmd")
+                .arg("/C")
+                .arg("mklink")
+                .arg("/J")
+                .arg(&save_dir)
+                .arg(&chain)
+                .output()
+                .unwrap();
+            assert!(
+                created.status.success(),
+                "{}",
+                String::from_utf8_lossy(&created.stderr)
+            );
+            let chained_err = canonical_manager
+                .snapshot_manually(&workspace, &bindings, &Cancellation::default())
+                .unwrap_err();
+            assert_eq!(chained_err.code, ErrorCode::PersistenceConflict);
+            unlink_workspace_save_link(&save_dir).unwrap();
+        }
+        unlink_workspace_save_link(&chain).unwrap();
+
+        // Reject links pointing outside the recorded persistent save slot.
+        let external = temporary.path().join("external");
+        fs::create_dir(&external).unwrap();
+        fs::write(external.join("slot.dat"), b"outside").unwrap();
+        create_directory_link(&external, &save_dir).unwrap();
+        let external_err = canonical_manager
+            .snapshot_manually(&workspace, &bindings, &Cancellation::default())
+            .unwrap_err();
+        assert_eq!(external_err.code, ErrorCode::PersistenceConflict);
+        unlink_workspace_save_link(&save_dir).unwrap();
+
+        drop(manager);
     }
 }

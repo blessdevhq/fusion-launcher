@@ -5,6 +5,7 @@ on:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
       - 'v[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+'
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -12,6 +13,7 @@ permissions:
 jobs:
   release:
     runs-on: windows-2022
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
@@ -19,15 +21,42 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Validate release tag
+      - name: Validate release tag and manifest versions
         shell: pwsh
         run: |
-          $tag = $env:GITHUB_REF_NAME
-          if ($tag -cnotmatch '^v\d+\.\d+\.\d+(-beta\.[1-9]\d*)?$') { throw "Unsupported release tag: $tag" }
+          $ErrorActionPreference = 'Stop'
           $package = Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json
           $tauri = Get-Content -LiteralPath src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
-          if ($package.version -cne $tag.Substring(1) -or $package.version -cne $tauri.version) {
-            throw 'Release tag, package version and Tauri version must match.'
+
+          function Read-CargoVersion([string]$CargoTomlPath) {
+            $raw = Get-Content -LiteralPath $CargoTomlPath -Raw
+            $match = [regex]::Match($raw, '(?ms)^\[package\]\s+.*?^version\s*=\s*"([^"]+)"')
+            if (-not $match.Success) {
+              throw "Could not parse package version from $CargoTomlPath"
+            }
+            return $match.Groups[1].Value
+          }
+
+          $appCargoVersion = Read-CargoVersion 'src-tauri/Cargo.toml'
+          $coreCargoVersion = Read-CargoVersion 'crates/fusion-source-core/Cargo.toml'
+          if (
+            $package.version -cne $tauri.version -or
+            $package.version -cne $appCargoVersion -or
+            $package.version -cne $coreCargoVersion
+          ) {
+            throw "Version mismatch across manifests: package.json=$($package.version), tauri.conf.json=$($tauri.version), src-tauri/Cargo.toml=$appCargoVersion, fusion-source-core/Cargo.toml=$coreCargoVersion"
+          }
+
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF -like 'refs/tags/*') {
+            $tag = $env:GITHUB_REF_NAME
+            if ($tag -cnotmatch '^v\d+\.\d+\.\d+(-beta\.[1-9]\d*)?$') {
+              throw "Unsupported release tag: $tag"
+            }
+            if ($package.version -cne $tag.Substring(1)) {
+              throw "Release tag ($tag) and manifest version ($($package.version)) must match."
+            }
+            node scripts/extract-changelog-section.mjs --changelog CHANGELOG.md --tag $tag | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Missing or empty CHANGELOG.md section for $tag" }
           }
 
       - name: Setup Node
@@ -42,27 +71,31 @@ jobs:
           targets: x86_64-pc-windows-msvc
           components: rustfmt, clippy
 
-      - name: Install dependencies
-        run: npm ci
-
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      # Build the libtorrent download sidecar into a standalone .exe and place it
-      # at src-tauri/binaries/fusion-torrent-<triple>.exe for the externalBin
-      # overlay (tauri.sidecar.conf.json) applied during the installer build.
-      - name: Build torrent sidecar
-        run: |
-          pip install -r sidecar/requirements.txt
-          npm run sidecar:build
+      - name: Install dependencies
+        run: npm ci
 
-      # The sidecar (PyInstaller/libtorrent) needs the MSVC runtime. Bundle the
-      # VC++ redistributable so the NSIS hook (src-tauri/nsis/hooks.nsh) can
-      # install it on machines that lack it.
-      - name: Fetch VC++ Redistributable
-        run: npm run redist:fetch
+      - name: Check locked Rust workspace
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo check --locked --workspace --all-targets
+          if ($LASTEXITCODE -ne 0) { throw 'cargo check --locked failed' }
+          $tauriDeps = cargo tree --locked -p fusion-source-core | Select-String -Pattern 'tauri'
+          if ($tauriDeps) {
+            throw "fusion-source-core must not depend on tauri: $($tauriDeps -join '; ')"
+          }
+
+      - name: Run launch marketing audit
+        run: npm run marketing:audit
+
+      - name: Run non-destructive installer smoke guard tests
+        shell: pwsh
+        run: pwsh -NoProfile -NonInteractive -File ./scripts/windows-installer-smoke.test.ps1
 
       - name: Run QA gate
         run: npm run qa
@@ -76,7 +109,37 @@ jobs:
       - name: Run MVP visual smoke
         run: npm run mvp:visual
 
+      # Build the libtorrent download sidecar into a standalone .exe and place it
+      # at src-tauri/binaries/fusion-torrent-<triple>.exe for the externalBin
+      # overlay (tauri.sidecar.conf.json) applied during the installer build.
+      - name: Build torrent sidecar
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install -r sidecar/requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Sidecar dependency installation failed' }
+          npm run sidecar:build
+          if ($LASTEXITCODE -ne 0) { throw 'Sidecar build failed' }
+
+      # The sidecar (PyInstaller/libtorrent) needs the MSVC runtime. Bundle the
+      # VC++ redistributable so the NSIS hook (src-tauri/nsis/hooks.nsh) can
+      # install it on machines that lack it.
+      - name: Fetch and verify VC++ Redistributable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npm run redist:fetch
+          if ($LASTEXITCODE -ne 0) { throw 'redist:fetch failed' }
+          $redistPath = 'src-tauri/redist/vc_redist.x64.exe'
+          $sig = Get-AuthenticodeSignature -LiteralPath $redistPath
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'CN=Microsoft Corporation') {
+            throw "vc_redist.x64.exe failed Authenticode verification (Status=$($sig.Status), Subject=$($sig.SignerCertificate.Subject))"
+          }
+          $hash = (Get-FileHash -LiteralPath $redistPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "PASS vc_redist.x64.exe Authenticode valid (Microsoft Corporation), SHA-256: $hash"
+
       - name: Validate updater signing secret
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -86,10 +149,23 @@ jobs:
           }
 
       - name: Build NSIS installer and sign updater artifacts
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npm run tauri:build -- --target x86_64-pc-windows-msvc --config src-tauri/tauri.sidecar.conf.json
+
+      - name: Build unsigned NSIS installer (dry-run)
+        if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $config = Get-Content -LiteralPath src-tauri/tauri.sidecar.conf.json -Raw | ConvertFrom-Json
+          $config.bundle | Add-Member -NotePropertyName createUpdaterArtifacts -NotePropertyValue $false -Force
+          New-Item -ItemType Directory -Force -Path .tmp | Out-Null
+          $config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath .tmp/tauri-dryrun.conf.json -Encoding utf8
+          npm run tauri:build -- --target x86_64-pc-windows-msvc --config .tmp/tauri-dryrun.conf.json
+          if ($LASTEXITCODE -ne 0) { throw 'Dry-run Tauri build failed' }
 
       - name: Run packaged smoke
         env:
@@ -104,7 +180,8 @@ jobs:
           $setup = Join-Path 'target/x86_64-pc-windows-msvc/release/bundle/nsis' "$($config.productName)_$($config.version)_x64-setup.exe"
           ./scripts/windows-installer-smoke.ps1 -InstallerPath $setup -DisposableRunner -PreserveForeignProtocolValues
 
-      - name: Prepare updater release assets
+      - name: Prepare and verify updater release assets
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -126,27 +203,15 @@ jobs:
           $exeOut = Join-Path $assetRoot "FusionLauncher_${version}_x64-setup.exe"
           $zipOut = Join-Path $assetRoot "FusionLauncher_${version}_x64-setup.nsis.zip"
           $sigOut = Join-Path $assetRoot "FusionLauncher_${version}_x64-setup.nsis.zip.sig"
+          $latestOut = Join-Path $assetRoot "latest.json"
 
           Copy-Item -LiteralPath $exe.FullName -Destination $exeOut -Force
           Copy-Item -LiteralPath $zip.FullName -Destination $zipOut -Force
           Copy-Item -LiteralPath $sig.FullName -Destination $sigOut -Force
 
-          $notes = ""
-          gh release view $tag --json body --jq ".body" 2>$null | Tee-Object -Variable existingNotes | Out-Null
-          if ($LASTEXITCODE -eq 0) {
-            $notes = ($existingNotes -join "`n").Trim()
-          }
-          if ([string]::IsNullOrWhiteSpace($notes)) {
-            $tagNotes = (git for-each-ref "refs/tags/$tag" --format="%(contents)" | Out-String).Trim()
-            if (-not [string]::IsNullOrWhiteSpace($tagNotes)) {
-              $notes = $tagNotes
-            }
-          }
-          if ([string]::IsNullOrWhiteSpace($notes) -and (Test-Path -LiteralPath "CHANGELOG.md")) {
-            $notes = (Get-Content -LiteralPath "CHANGELOG.md" -Raw).Trim()
-          }
-          if ([string]::IsNullOrWhiteSpace($notes)) {
-            $notes = "Fusion Launcher $tag"
+          $notes = (node scripts/extract-changelog-section.mjs --changelog CHANGELOG.md --tag $tag | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($notes)) {
+            throw "Failed to extract CHANGELOG.md section for $tag"
           }
 
           $signature = (Get-Content -LiteralPath $sigOut -Raw).Trim()
@@ -162,9 +227,30 @@ jobs:
             }
           }
 
-          $latest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $assetRoot "latest.json") -Encoding utf8
+          $latest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $latestOut -Encoding utf8
+
+          node scripts/verify-updater-signature.mjs `
+            --tauri-conf src-tauri/tauri.conf.json `
+            --artifact $zipOut `
+            --sig $sigOut `
+            --latest-json $latestOut `
+            --expected-tag $tag
+          if ($LASTEXITCODE -ne 0) { throw 'Updater signature verification failed' }
+
+          $filesToHash = @(
+            $exeOut,
+            $zipOut,
+            $sigOut,
+            $latestOut
+          ) | Sort-Object { Split-Path -Leaf $_ }
+          $sums = foreach ($file in $filesToHash) {
+            $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $(Split-Path -Leaf $file)"
+          }
+          $sums | Set-Content -LiteralPath (Join-Path $assetRoot "SHA256SUMS.txt") -Encoding utf8
 
       - name: Upload GitHub Release assets
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -172,24 +258,23 @@ jobs:
           $ErrorActionPreference = "Stop"
           $tag = $env:GITHUB_REF_NAME
           $version = $tag.Substring(1)
-          $notes = "Fusion Launcher $tag"
-          $tagNotes = (git for-each-ref "refs/tags/$tag" --format="%(contents)" | Out-String).Trim()
-          if (-not [string]::IsNullOrWhiteSpace($tagNotes)) {
-            $notes = $tagNotes
-          }
-          if (Test-Path -LiteralPath "CHANGELOG.md") {
-            $changelog = (Get-Content -LiteralPath "CHANGELOG.md" -Raw).Trim()
-            if ([string]::IsNullOrWhiteSpace($notes) -or $notes -eq "Fusion Launcher $tag") {
-              $notes = $changelog
-            }
+          $notes = (node scripts/extract-changelog-section.mjs --changelog CHANGELOG.md --tag $tag | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($notes)) {
+            throw "Failed to extract CHANGELOG.md section for $tag"
           }
 
           $beta = $tag -cmatch '-beta\.'
+          $body = if ($beta) {
+            "> **Draft beta prerelease - do NOT mark as Latest.** Keep ""Set as a pre-release"" checked so stable v0.4.0 users remain unaffected.`n`n$notes"
+          } else {
+            $notes
+          }
+
           $state = gh release view $tag --json isDraft,isPrerelease 2>$null
           if ($LASTEXITCODE -ne 0) {
             $flags = @('--draft', '--verify-tag')
             if ($beta) { $flags += @('--prerelease', '--latest=false') }
-            gh release create $tag @flags --title "Fusion Launcher $tag" --notes $notes
+            gh release create $tag @flags --title "Fusion Launcher $tag" --notes $body
             if ($LASTEXITCODE -ne 0) { throw 'Could not create the release draft.' }
           } else {
             $current = $state | ConvertFrom-Json
@@ -203,4 +288,5 @@ jobs:
             "release-assets/FusionLauncher_${version}_x64-setup.nsis.zip" `
             "release-assets/FusionLauncher_${version}_x64-setup.nsis.zip.sig" `
             "release-assets/latest.json" `
+            "release-assets/SHA256SUMS.txt" `
             --clobber

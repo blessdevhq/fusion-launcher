@@ -264,9 +264,7 @@ fn check_workspace(
         if is_reparse(&metadata) {
             let actual = fs::read_link(&target)
                 .map_err(|error| io_error("read workspace save link", &target, error))?;
-            let expected = fs::canonicalize(&binding.persistent_path)
-                .map_err(|error| io_error("resolve save slot", &binding.persistent_path, error))?;
-            if actual == expected || actual == binding.persistent_path {
+            if super::save_link_matches(&actual, &binding.persistent_path)? {
                 continue;
             }
         } else if binding.kind == SavePathKind::File && metadata.is_file() {

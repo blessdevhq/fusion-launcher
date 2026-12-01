@@ -1078,15 +1078,26 @@ else:
         PYTHON.get_or_init(|| {
             let mut candidates = Vec::new();
             if let Some(value) = std::env::var_os("FUSION_TEST_PYTHON") { candidates.push(PathBuf::from(value)); }
-            candidates.extend([PathBuf::from("python3"), PathBuf::from("python")]);
+            if cfg!(windows) {
+                candidates.extend([PathBuf::from("python"), PathBuf::from("python3")]);
+            } else {
+                candidates.extend([PathBuf::from("python3"), PathBuf::from("python")]);
+            }
             if let Some(profile) = std::env::var_os("USERPROFILE") {
                 candidates.push(PathBuf::from(profile).join(".cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe"));
             }
             for executable in candidates {
-                let Ok(output) = Command::new(executable).args(["-I", "-c", "import sys; print(sys.executable)"]).output() else { continue };
+                let Ok(output) = Command::new(executable)
+                    .args(["-I", "-c", "import os, sys; print(os.path.realpath(sys.executable))"])
+                    .output()
+                else {
+                    continue;
+                };
                 if output.status.success() {
                     let path = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
-                    if path.is_absolute() && path.is_file() { return path; }
+                    if path.is_absolute() && super::fs_safety::open_read(&path).is_ok() {
+                        return path;
+                    }
                 }
             }
             panic!("Patch adapter subprocess tests require Python 3; set FUSION_TEST_PYTHON to an absolute interpreter path.");

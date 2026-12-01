@@ -66,10 +66,10 @@ async fn run() -> Result<serde_json::Value, FusionError> {
     }
     let mut values = BTreeMap::new();
     let mut local_paths = BTreeMap::new();
-    let mut rest = args[1..].chunks_exact(2);
-    for pair in &mut rest {
-        if pair[0] == "--local-base" {
-            let Some((layer_id, path)) = pair[1].split_once('=') else {
+    let (pairs, remainder) = args[1..].as_chunks::<2>();
+    for [flag, value] in pairs {
+        if flag == "--local-base" {
+            let Some((layer_id, path)) = value.split_once('=') else {
                 return Err(error("--local-base requires <layer_id>=<path>"));
             };
             if layer_id.is_empty() || path.is_empty() {
@@ -93,13 +93,13 @@ async fn run() -> Result<serde_json::Value, FusionError> {
             "--trust-file",
             "--options-file",
         ]
-        .contains(&pair[0].as_str())
-            || values.insert(pair[0].as_str(), pair[1].as_str()).is_some()
+        .contains(&flag.as_str())
+            || values.insert(flag.as_str(), value.as_str()).is_some()
         {
             return Err(error("Unknown or repeated option"));
         }
     }
-    if !rest.remainder().is_empty() {
+    if !remainder.is_empty() {
         return Err(error("Option requires a value"));
     }
     let required = |key| {

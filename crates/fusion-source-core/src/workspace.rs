@@ -262,10 +262,9 @@ impl WorkspaceSnapshot {
             }
             let source =
                 recorded_local_source_parts(layer_id, local_source_relative, &self.inputs)?;
-            if fs::read_link(&path)
-                .map_err(|error| fs_safety::io_error("Inspect patch source link", &path, error))?
-                != source
-            {
+            let actual = fs::read_link(&path)
+                .map_err(|error| fs_safety::io_error("Inspect patch source link", &path, error))?;
+            if !local_link_target_matches(&actual, &source) {
                 return Err(FusionError::new(
                     ErrorCode::IntegrityViolation,
                     "Patch source link target changed.",
@@ -1566,10 +1565,10 @@ fn detach_owned_file(
         })?;
         if entry.symlink {
             let source = recorded_local_source(entry, inputs)?;
-            if fs::read_link(destination).map_err(|error| {
+            let actual = fs::read_link(destination).map_err(|error| {
                 fs_safety::io_error("Inspect owned local link", destination, error)
-            })? != source
-            {
+            })?;
+            if !local_link_target_matches(&actual, &source) {
                 return Err(FusionError::new(
                     ErrorCode::IntegrityViolation,
                     "Owned local link was replaced.",
@@ -1618,6 +1617,25 @@ fn recorded_local_source(
     recorded_local_source_parts(&entry.layer_id, relative, inputs)
 }
 
+fn local_link_target_matches(actual: &Path, expected_source: &Path) -> bool {
+    if actual == expected_source {
+        return true;
+    }
+    if !actual.is_absolute() {
+        return false;
+    }
+    let Ok(actual_meta) = fs::symlink_metadata(actual) else {
+        return false;
+    };
+    if fs_safety::check_metadata(&actual_meta, actual).is_err() {
+        return false;
+    }
+    match (fs::canonicalize(actual), fs::canonicalize(expected_source)) {
+        (Ok(actual_canon), Ok(expected_canon)) => actual_canon == expected_canon,
+        _ => false,
+    }
+}
+
 fn resolve_owned_source(
     root: &Path,
     relative: &str,
@@ -1630,10 +1648,9 @@ fn resolve_owned_source(
         .filter(|entry| entry.symlink)
     {
         let source = recorded_local_source(entry, inputs)?;
-        if fs::read_link(&path)
-            .map_err(|error| fs_safety::io_error("Inspect patch source link", &path, error))?
-            != source
-        {
+        let actual = fs::read_link(&path)
+            .map_err(|error| fs_safety::io_error("Inspect patch source link", &path, error))?;
+        if !local_link_target_matches(&actual, &source) {
             return Err(FusionError::new(
                 ErrorCode::IntegrityViolation,
                 "Patch source link target changed.",
@@ -1844,10 +1861,11 @@ fn check_cleanup_inventory(
                 FusionError::new(ErrorCode::SnapshotConflict, "Unknown file is preserved.")
             })?;
             if file.symlink {
-                if fs::read_link(&path).map_err(|error| {
+                let actual = fs::read_link(&path).map_err(|error| {
                     fs_safety::io_error("Inspect owned local link", &path, error)
-                })? != recorded_local_source(file, &snapshot.inputs)?
-                {
+                })?;
+                let expected = recorded_local_source(file, &snapshot.inputs)?;
+                if !local_link_target_matches(&actual, &expected) {
                     return Err(FusionError::new(
                         ErrorCode::SnapshotConflict,
                         "Replaced local link is preserved.",

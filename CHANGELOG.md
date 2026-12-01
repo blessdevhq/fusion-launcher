@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.5.0-beta.1
+## v0.5.0-beta.2
 
 - Windows preview of the layered Fusion Source v1.0 workflow: Sources, isolated saves, BLAKE3 executable trust and version rollback.
 - Fusion Studio and the CLI share the authoring core. Stage a signed `site/` and upload it to your own hosting; direct Pages deployment from Studio is disabled.

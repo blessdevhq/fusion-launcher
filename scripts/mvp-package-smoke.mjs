@@ -50,6 +50,11 @@ function resolveReleaseDir() {
     return path.resolve(root, configured);
   }
 
+  const cargoTargetDir = process.env.CARGO_TARGET_DIR?.trim();
+  if (cargoTargetDir) {
+    return path.join(path.resolve(root, cargoTargetDir), 'release');
+  }
+
   const workspaceTarget = path.join(root, 'target', 'release');
   try {
     accessSync(workspaceTarget);

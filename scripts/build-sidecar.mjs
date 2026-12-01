@@ -74,14 +74,17 @@ let versionArgs = [];
 if (isWindows) {
   try {
     const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
-    const semver = (pkg.version || '0.4.0').split('.').map((p) => parseInt(p, 10) || 0);
-    const [vMajor, vMinor, vPatch] = [semver[0] || 0, semver[1] || 0, semver[2] || 0];
+    const versionStr = pkg.version || '0.4.0';
+    const verMatch = versionStr.match(/^(\d+)\.(\d+)\.(\d+)(?:-[a-zA-Z]+\.(\d+))?/);
+    const [vMajor, vMinor, vPatch, vPre] = verMatch
+      ? [1, 2, 3, 4].map((idx) => parseInt(verMatch[idx] || '0', 10) || 0)
+      : [0, 4, 0, 0];
     const versionInfoPath = path.join(buildDir, 'version_info.txt');
     const versionInfoContent = `# UTF-8
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(${vMajor}, ${vMinor}, ${vPatch}, 0),
-    prodvers=(${vMajor}, ${vMinor}, ${vPatch}, 0),
+    filevers=(${vMajor}, ${vMinor}, ${vPatch}, ${vPre}),
+    prodvers=(${vMajor}, ${vMinor}, ${vPatch}, ${vPre}),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -97,12 +100,12 @@ VSVersionInfo(
           [
             StringStruct('CompanyName', 'Fusion Launcher'),
             StringStruct('FileDescription', 'Fusion Launcher P2P Download Engine'),
-            StringStruct('FileVersion', '${pkg.version}.0'),
+            StringStruct('FileVersion', '${versionStr}'),
             StringStruct('InternalName', 'fusion-torrent'),
             StringStruct('LegalCopyright', 'Licensed under GPL-3.0-or-later'),
             StringStruct('OriginalFilename', 'fusion-torrent.exe'),
             StringStruct('ProductName', 'Fusion Launcher'),
-            StringStruct('ProductVersion', '${pkg.version}.0'),
+            StringStruct('ProductVersion', '${versionStr}'),
           ]
         )
       ]
@@ -167,7 +170,16 @@ if (hasPyInstaller) {
   );
   run(
     'cargo',
-    ['build', '--release', '--bin', 'fusion-torrent', '--manifest-path', 'src-tauri/Cargo.toml'],
+    [
+      'build',
+      '--release',
+      '--bin',
+      'fusion-torrent',
+      '--features',
+      'rqbit-fallback',
+      '--manifest-path',
+      'src-tauri/Cargo.toml',
+    ],
     'Cargo'
   );
 
