@@ -4,7 +4,8 @@ import { mkdir, rm } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 
-import { chromium } from '@playwright/test';
+import { chromium, expect } from '@playwright/test';
+import { runFusionVisual } from './fusion-visual.mjs';
 
 const root = process.cwd();
 const screenshotsDir = path.join(root, '.tmp', 'mvp-visual');
@@ -26,12 +27,30 @@ async function main() {
   await page.goto(baseUrl);
   await page.waitForLoadState('networkidle', { timeout: timeoutMs });
 
-  // The preview/demo ships with a connected source, so the app opens straight to
-  // the shell. First-run onboarding (shown only when no source is connected) is
-  // covered separately; here we verify the populated launcher.
+  // First-run onboarding is shown until the user connects their first Fusion Source.
+  await expectVisible(page.getByTestId('onboarding-screen'), 'first-run onboarding screen');
+  await expectVisible(page.getByTestId('onboarding-step-welcome'), 'onboarding welcome step');
+  await screenshot(page, '01-onboarding-welcome.png');
+  await assertNoHorizontalOverflow(page, 'onboarding welcome');
+
+  await page.getByTestId('onboarding-next').click();
+  await expectVisible(page.getByTestId('onboarding-step-source'), 'onboarding source step');
+  await page.getByTestId('add-source-input').fill('https://demo.fusion.invalid/index.json');
+  await page.getByTestId('add-source-check').click();
+  await expectVisible(page.getByTestId('add-source-preview'), 'onboarding source preview');
+  await screenshot(page, '01-onboarding-source.png');
+  await page.getByTestId('add-source-add').click();
+  await expect(page.getByTestId('onboarding-next-source')).toBeEnabled();
+  await page.getByTestId('onboarding-next-source').click();
+  await expectVisible(page.getByTestId('onboarding-step-ready'), 'onboarding ready step');
+  await page.getByTestId('onboarding-open-launcher').click();
+
   await expectVisible(page.getByTestId('app-shell'), 'app shell after setup');
   await expectVisible(page.getByTestId('home-screen'), 'home screen');
   await expectVisible(page.getByTestId('home-hero'), 'home hero');
+  await expectVisible(page.getByTestId('home-rail-library'), 'featured home library rail');
+  await assertHomeFeaturedRail(page, 'home');
+  await page.waitForTimeout(1_000);
   await screenshot(page, '02-home.png');
   await assertNoHorizontalOverflow(page, 'home');
   await assertHomeHintBarClearance(page, 'home');
@@ -43,30 +62,11 @@ async function main() {
   await expectVisible(page.getByTestId('library-grid'), 'library grid');
   await page.waitForTimeout(500);
   await assertLibraryCardsDoNotOverlap(page, 'library full grid');
-  await page.getByTestId('library-search').fill('smoke');
-  await page.getByTestId('library-grid').getByText('Fusion Launcher NES Smoke Demo').waitFor({ state: 'visible', timeout: timeoutMs });
-  await page.waitForTimeout(700);
+  await page.getByTestId('library-search').fill('Orbit Runtime');
+  await expectVisible(page.getByTestId('fusion-catalog-runtime-demo'), 'Orbit Runtime poster in library');
+  await page.waitForTimeout(400);
   await screenshot(page, '03-library-search.png');
   await assertNoHorizontalOverflow(page, 'library');
-
-  await page.getByTestId('library-search').fill('star orbit');
-  await page.getByTestId('library-grid').getByText('Star Orbit Prototype').waitFor({ state: 'visible', timeout: timeoutMs });
-  await page.locator('[data-focus-zone="library"]').first().click();
-  const gameDetails = page.getByTestId('game-details-modal');
-  await expectVisible(gameDetails, 'game details modal');
-  await page.getByTestId('setup-checklist').waitFor({ state: 'hidden', timeout: timeoutMs });
-  console.log('PASS game setup checklist hidden by default');
-  await gameDetails.getByRole('button', { name: 'Details', exact: true }).click();
-  await expectVisible(page.getByTestId('setup-checklist'), 'game setup checklist');
-  await expectVisible(page.getByTestId('setup-game-file-row'), 'game file setup row');
-  await expectVisible(page.getByTestId('import-game-file'), 'import game file button');
-  await screenshot(page, '04-game-setup.png');
-  await assertNoHorizontalOverflow(page, 'game setup');
-  await page.getByTestId('import-game-file').click();
-  await page.getByText('Downloaded', { exact: true }).waitFor({ state: 'visible', timeout: timeoutMs });
-  await screenshot(page, '05-game-imported.png');
-  await assertNoHorizontalOverflow(page, 'game imported');
-  await page.getByTitle('Close').click();
 
   assert.equal(await page.locator('[data-focus-id="nav:collections"]').count(), 0, 'collections should not be a sidebar nav target');
   await page.getByTestId('library-search').fill('');
@@ -74,63 +74,58 @@ async function main() {
   await expectVisible(page.getByTestId('collection-card').first(), 'library collection card');
   await screenshot(page, '06-library-collections.png');
   await assertNoHorizontalOverflow(page, 'library collections');
-  await page.getByTestId('collection-card').filter({ hasText: 'Ready to play' }).first().evaluate((node) => {
+  await page.locator('[data-collection-id="ready"]').evaluate((node) => {
     if (!(node instanceof HTMLElement)) {
       throw new Error('Collection target is not clickable.');
     }
     node.click();
   });
   await expectVisible(page.getByTestId('library-screen'), 'library screen after collection');
-  assert.equal(await page.getByTestId('library-search').inputValue(), 'ready to play');
+  assert.equal(await page.getByTestId('library-search').inputValue(), '', 'collections use explicit filters without replacing search');
+  assert.equal(await page.locator('[data-collection-id="ready"]').getAttribute('aria-pressed'), 'true');
 
   await clickNav(page, 'downloads');
   await page.waitForTimeout(250);
-  await expectVisible(page.getByTestId('downloads-center'), 'downloads center');
-  await expectVisible(page.getByTestId('download-row').first(), 'download row');
-  await page.getByText(/(Active download in progress|Queue ready)/).waitFor({ state: 'visible', timeout: timeoutMs });
+  await expectVisible(page.getByTestId('downloads-center'), 'operations center');
+  await expectVisible(page.getByTestId('downloads-empty'), 'operations empty state');
   await screenshot(page, '07-downloads.png');
   await assertNoHorizontalOverflow(page, 'downloads');
-  await assertNestedScrollContainer(page.getByTestId('downloads-center'), '.rh-download-list', 'downloads list');
+  await assertNestedScrollContainer(page.getByTestId('downloads-center'), '.rh-download-list', 'operations list');
 
   assert.equal(await page.locator('[data-focus-id="nav:settings"]').count(), 0, 'settings should not be a sidebar nav target');
   await page.getByTestId('top-settings').click();
   await page.waitForTimeout(250);
   await expectVisible(page.getByTestId('settings-modal'), 'settings modal');
-  await expectVisible(page.getByTestId('settings-modal-emulators'), 'settings modal emulators panel');
-  await expectVisible(page.getByTestId('emulator-row-switch'), 'switch emulator row');
-  await expectVisible(page.getByTestId('emulator-row-switch').getByRole('button', { name: 'Select' }), 'native executable picker button');
-  await expectVisible(page.getByRole('button', { name: 'Save' }), 'settings modal save button');
-  await assertNestedScrollContainer(page.getByTestId('settings-modal'), '[data-testid="settings-modal-emulators"]', 'settings modal emulators scroll');
-  await assertLightweightSettingsCompositing(page);
-  await assertResponsiveWheelScroll(page, page.getByTestId('settings-modal-emulators'), 'settings modal emulators wheel scroll');
-
-  await page.getByTestId('settings-tab-sources').click();
-  await expectVisible(page.getByTestId('settings-modal-sources'), 'settings modal sources tab');
-  await expectVisible(page.getByTestId('settings-modal-sources-panel'), 'settings modal sources panel');
-  await expectVisible(page.getByTestId('source-card').first(), 'connected source card');
+  await expectVisible(page.getByTestId('settings-modal-sources'), 'settings modal sources panel');
+  await expectVisible(page.getByTestId('fusion-source-card'), 'connected Fusion source card');
   await expectVisible(page.getByTestId('add-source'), 'settings add-source card');
-  await page.getByTestId('add-source-input').fill('https://community.example/fusion-launcher-repository.json');
-  await page.getByTestId('add-source-check').click();
-  await expectVisible(page.getByTestId('add-source-preview'), 'settings add-source preview');
+  await assertLightweightSettingsCompositing(page);
+  await assertNestedScrollContainer(page.getByTestId('settings-modal'), '[data-testid="settings-modal-sources"]', 'settings modal sources scroll');
+  await assertResponsiveWheelScroll(page, page.getByTestId('settings-modal-sources'), 'settings modal sources wheel scroll');
   await screenshot(page, '08-settings-modal-sources.png');
   await assertNoHorizontalOverflow(page, 'settings modal sources');
+
+  await page.getByTestId('settings-tab-storage').click();
+  await expectVisible(page.getByTestId('settings-modal-storage'), 'settings modal storage tab');
+  await expectVisible(page.getByText('CAS objects (.fusion-source/cas)', { exact: true }), 'CAS objects path card');
 
   await page.getByTestId('settings-tab-diagnostics').click();
   await expectVisible(page.getByTestId('settings-modal-diagnostics'), 'settings modal diagnostics tab');
   await page.getByTestId('settings-modal-diagnostics').getByRole('button', { name: 'Run' }).click();
-  await page.getByTestId('settings-modal-diagnostics').getByText('Downloader session', { exact: true }).waitFor({ state: 'visible', timeout: timeoutMs });
+  await expectVisible(page.getByTestId('settings-modal-diagnostics').getByText('Sources', { exact: true }), 'diagnostics Sources group');
+  await expectVisible(page.getByTestId('settings-modal-diagnostics').getByText('CAS & Storage', { exact: true }), 'diagnostics Storage group');
 
   await page.getByTestId('settings-tab-updates').click();
   await expectVisible(page.getByTestId('settings-modal-updates'), 'settings modal updates tab');
   await expectVisible(page.getByTestId('settings-modal-updates-panel'), 'settings modal updates panel');
   await expectVisible(page.getByTestId('settings-modal-updates-panel').getByRole('button', { name: 'Check' }), 'settings modal update check button');
 
-  await page.getByTestId('settings-tab-emulators').click();
-  await expectVisible(page.getByTestId('settings-modal-emulators'), 'settings modal emulators panel');
-  await expectVisible(page.getByTestId('emulator-row-switch'), 'switch emulator row');
+  await page.getByTestId('settings-tab-general').click();
+  await expectVisible(page.getByTestId('settings-modal-general'), 'settings modal general panel');
   await screenshot(page, '09-settings-modal.png');
   await assertNoHorizontalOverflow(page, 'settings modal');
-  await assertNestedScrollContainer(page.getByTestId('settings-modal'), '[data-testid="settings-modal-emulators"]', 'settings modal stable scroll');
+
+  await runFusionVisual(page, { screenshot, assertNoHorizontalOverflow, expectVisible, clickNav });
 
   await page.getByTestId('settings-tab-general').click();
   await expectVisible(page.getByTestId('settings-modal-general'), 'settings modal general panel');
@@ -246,6 +241,8 @@ async function assertHomeViewports(page) {
     await page.waitForTimeout(250);
     await expectVisible(page.getByTestId('home-screen'), `home screen ${viewport.label}`);
     await expectVisible(page.getByTestId('home-hero'), `home hero ${viewport.label}`);
+    await expectVisible(page.getByTestId('home-rail-library'), `featured home library rail ${viewport.label}`);
+    await assertHomeFeaturedRail(page, `home ${viewport.label}`);
     await screenshot(page, `02-home-${viewport.label}.png`);
     await assertNoHorizontalOverflow(page, `home ${viewport.label}`);
     await assertHomeHintBarClearance(page, `home ${viewport.label}`);
@@ -295,6 +292,28 @@ async function assertHomeHintBarClearance(page, label) {
     `${label} overlaps hint bar: home bottom ${metrics.homeBottom}px > hint top ${metrics.hintTop}px`
   );
   console.log(`PASS hint bar clearance ${label}`);
+}
+
+async function assertHomeFeaturedRail(page, label) {
+  const metrics = await page.evaluate(() => {
+    const hero = document.querySelector('[data-testid="home-hero"]');
+    const rail = document.querySelector('[data-testid="home-rail-library"]');
+    if (!(hero instanceof HTMLElement) || !(rail instanceof HTMLElement)) {
+      throw new Error('Missing Home hero or featured library rail.');
+    }
+
+    const heroRect = hero.getBoundingClientRect();
+    const railRect = rail.getBoundingClientRect();
+    return {
+      gap: railRect.top - heroRect.bottom,
+      railWidth: railRect.width,
+      homeWidth: heroRect.width
+    };
+  });
+
+  assert.ok(metrics.gap >= -16 && metrics.gap <= 40, `${label} featured library rail is detached from hero: ${metrics.gap}px`);
+  assert.ok(Math.abs(metrics.railWidth - metrics.homeWidth) <= 40, `${label} featured library rail is not aligned with hero width`);
+  console.log(`PASS featured library rail anchored to hero ${label}`);
 }
 
 async function assertLibraryCardsDoNotOverlap(page, label) {

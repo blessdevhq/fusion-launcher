@@ -1,58 +1,52 @@
-# Fusion Launcher Internal MVP Windows Install
+# Fusion Launcher: Windows build and acceptance
 
-## Automated release smoke
+## Reproduce the candidate build
 
-Before building an installer, run:
-
-```powershell
-npm run mvp:smoke
-npm run mvp:visual
-npm run qa
-```
-
-For a single release gate, run:
+Use a Windows x64 machine with Node.js 22, Rust stable with the `x86_64-pc-windows-msvc` target, Visual Studio C++ build tools/Windows SDK, WebView2, and CPython 3.12. From the release commit in a clean checkout:
 
 ```powershell
-npm run mvp:release
-```
-
-For a Windows RC package gate, run:
-
-```powershell
-npm run mvp:release:windows
-```
-
-`npm run mvp:smoke` validates the preview runtime path from source preview to
-catalog, built-in demo setup, user-provided game import, download, launch, and
-health diagnostics. `npm run mvp:visual` starts a local Next preview/dev server,
-checks the console-launcher Home, Library search and collections, Game Setup,
-import flow, Downloads, and Settings Sources screens, and writes screenshots to
-`.tmp/mvp-visual`.
-
-`npm run mvp:release:windows` builds an NSIS package and then runs
-`npm run mvp:package-smoke`. Package smoke verifies the release binary, confirms
-an NSIS installer artifact exists, and runs the packaged binary harness against
-clean `.tmp/package-smoke` app data. It does not automate the NSIS installer UI,
-silent install, or uninstall flow.
-
-If Playwright reports a missing browser, install Chromium once:
-
-```powershell
+npm ci
+if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
 npx playwright install chromium
+if ($LASTEXITCODE -ne 0) { throw 'Chromium setup failed' }
+npm run mvp:release
+if ($LASTEXITCODE -ne 0) { throw 'Release test gate failed' }
+py -3.12 -m venv .tmp/release-python
+if ($LASTEXITCODE -ne 0) { throw 'venv creation failed' }
+& .tmp/release-python/Scripts/python.exe -m pip install -r sidecar/requirements.txt
+if ($LASTEXITCODE -ne 0) { throw 'Sidecar dependencies failed' }
+$env:Path = (Resolve-Path .tmp/release-python/Scripts).Path + ';' + $env:Path
+npm run mvp:release:windows
+if ($LASTEXITCODE -ne 0) { throw 'Windows bundle/smoke failed' }
 ```
 
-## Manual Windows smoke
+The local smoke build produces `target/release/bundle/nsis/*_x64-setup.exe` and runs the bundled-binary lifecycle fixture with `.tmp/package-smoke` data. This is **not** a Windows installer run. CI builds with an explicit target, producing artifacts under `target/x86_64-pc-windows-msvc/release/`. Confirm installer timestamp, version and SHA-256 (`Get-FileHash -Algorithm SHA256`) and check out the exact source commit on another machine before reproducing its gates. Toolchain and downloaded redistributable can differ between builds; this is a reproducible procedure, not a claim of byte-identical installers.
 
-1. Build the installer with `npm run mvp:release:windows` on Windows.
-2. Install the generated NSIS setup from `src-tauri/target/release/bundle/nsis`.
-3. Windows may warn because Authenticode signing is not part of the RC gate. Updater packages are signed separately for tagged releases.
-4. On first launch, click Set up demo. Fusion Launcher should connect the built-in demo repository, resolve and install the latest supported Mesen2 release, download the first-party NES demo entry, and enable Play Demo.
-5. Click Play Demo. The configured Mesen2 executable should receive the downloaded first-party NES demo path.
-6. Open Settings -> Sources. Add a community repository URL, preview it, connect it, refresh it, and confirm the catalog updates on Home/Library.
-7. Open a user-provided showcase game. Confirm Game Details shows Emulator, System files, Game file, and Launch setup rows, then import a local fake fixture with the expected extension.
-8. Start a catalog download. Confirm progress is visible in Game Details and Downloads.
-9. Pause a download, restart the app, and confirm the paused/interrupted record is still visible and resumable.
-10. Run Settings -> Health Check after setup. The built-in repository, Mesen2 emulator path, downloader session, imported game file, and NES demo file should be visible.
-11. Logs are written to the app local data directory under `logs/fusion-launcher.log`; use Settings -> Copy diagnostics when reporting launch or download issues.
-12. Updater packages are signed by Tauri's updater key, not the Windows code-signing certificate. Store the private key in GitHub Actions as `TAURI_SIGNING_PRIVATE_KEY` and store its password, if one is used, as `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Never commit the private key. Authenticode signing is deferred production hardening.
-13. Test one real automatic install from each distinct archive path: RMG or Mesen2 from ZIP, and mGBA or PCSX2 from 7z. Confirm the installed executable launches a legally distributable or user-provided test game.
+### Updater-signed build
+
+In a secure shell or the tagged workflow, provide the matching `TAURI_SIGNING_PRIVATE_KEY` and optional password securely. Do not paste them into shell history or the repo. After preparing the venv above, the explicit equivalent build commands are:
+
+```powershell
+npm run sidecar:build
+if ($LASTEXITCODE -ne 0) { throw 'Sidecar build failed' }
+npm run redist:fetch
+if ($LASTEXITCODE -ne 0) { throw 'Redistributable fetch failed' }
+npm run tauri:build -- --target x86_64-pc-windows-msvc --config src-tauri/tauri.sidecar.conf.json
+if ($LASTEXITCODE -ne 0) { throw 'Signed updater bundle failed' }
+$env:FUSION_LAUNCHER_RELEASE_DIR = 'target/x86_64-pc-windows-msvc/release'
+npm run mvp:package-smoke
+if ($LASTEXITCODE -ne 0) { throw 'Package smoke failed' }
+```
+
+The bundled release requires the sidecar config. Plain `npm run tauri:build` does not bundle the sidecar and the base config requires an updater key. The updater signature is distinct from Authenticode; set up Windows code signing before distribution. Follow the [release checklist](release-checklist.md) to validate the hosted ZIP and `latest.json`.
+
+## Manual acceptance
+
+Do **not** install over the owner's app. Use a disposable Windows VM (or a separate test Windows account with a fresh data/library folder). A separate library alone is not enough: the app uses Windows app data and current-user protocol registration.
+
+1. Install the fresh NSIS package, check signature/publisher, open from Start menu and record actual app version. Inspect Settings, storage, logs and diagnostics. Don't override Windows security prompts. Verify that the installer contains no commercial games, ROM, BIOS, firmware or keys.
+2. Use a signed first-party fixture or an authorized hosted mod Source. From the OS, open the author's `fusion://source/add?url=...` with the app closed, then with it open. Verify both show the right preview, no implicit connect or execution, and only one instance remains. Check onboarding with no existing Sources. As a fallback, paste the same HTTPS index in Settings → Sources.
+3. Select the package. Supply the local base directory and user-provided files in the UI. Check errors communicate which file/layer needs action. Confirm the original base is unmodified. Review the exact executable hashes and approve only a known test binary; confirm an unapproved/changed hash cannot launch.
+4. Launch and write a test save. Back it up, install a second version, launch and write a second save, then roll back and verify the latest save stays intact. Restore the prior snapshot explicitly and confirm the safety backup preserves the overwritten state. Use a real launchable fixture; the small reference `.exe` files are not playable.
+5. Test signed app update on the authorized channel from the preceding version. Verify version after restart; test a wrong signature or modified updater on an isolated test endpoint, not on the public release.
+6. Uninstall, check the app and its protocol association are gone and no unrelated data changed. Keep fixture evidence, including logs and SHA-256, without paths/credentials from a real user profile.

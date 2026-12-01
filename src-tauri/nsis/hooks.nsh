@@ -36,6 +36,52 @@
   Delete "$INSTDIR\redist\vc_redist.x64.exe"
   RMDir "$INSTDIR\redist"
 
+  ; Make the first protocol activation possible before the app has ever run.
+  ; Open the merged HKCR key read-only without following a registry link.
+  ; Only ERROR_FILE_NOT_FOUND authorizes writing a new handler into HKCU.
+  StrCpy $0 -1
+  System::Call 'advapi32::RegOpenKeyExW(p -2147483648, w "fusion", i 8, i 1, *p .r1) i .r0'
+  StrCmp $0 0 0 fl_protocol_check_absent
+    System::Call 'advapi32::RegCloseKey(p r1)'
+    Goto fl_protocol_done
+  fl_protocol_check_absent:
+  StrCmp $0 2 fl_protocol_register
+    DetailPrint "Skipping fusion:// registration: registry lookup returned $0."
+    Goto fl_protocol_done
+  fl_protocol_register:
+    WriteRegStr HKCU "Software\Classes\fusion" "" "URL:Fusion Protocol"
+    WriteRegStr HKCU "Software\Classes\fusion" "URL Protocol" ""
+    WriteRegStr HKCU "Software\Classes\fusion\shell\open\command" "" '$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\"'
+    WriteRegStr HKCU "Software\Classes\fusion" "FusionLauncher.NsisOwner" "$INSTDIR\${MAINBINARYNAME}.exe"
+  fl_protocol_done:
+
   Pop $1
+  Pop $0
+!macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  Push $0
+  ReadRegStr $0 HKCU "Software\Classes\fusion" "FusionLauncher.NsisOwner"
+  StrCmp $0 "$INSTDIR\${MAINBINARYNAME}.exe" 0 fl_deep_link_done
+  ReadRegStr $0 HKCU "Software\Classes\fusion\shell\open\command" ""
+  ; Remove only matching values written by this installer, never a subtree.
+  StrCmp $0 '$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\"' 0 fl_deep_link_done
+    DeleteRegValue HKCU "Software\Classes\fusion\shell\open\command" ""
+    DeleteRegValue HKCU "Software\Classes\fusion" "FusionLauncher.NsisOwner"
+    ClearErrors
+    ReadRegStr $0 HKCU "Software\Classes\fusion" "URL Protocol"
+    IfErrors fl_protocol_label
+    StrCmpS $0 "" 0 fl_protocol_label
+      DeleteRegValue HKCU "Software\Classes\fusion" "URL Protocol"
+  fl_protocol_label:
+    ReadRegStr $0 HKCU "Software\Classes\fusion" ""
+    StrCmpS $0 "URL:Fusion Protocol" 0 fl_protocol_prune
+      DeleteRegValue HKCU "Software\Classes\fusion" ""
+  fl_protocol_prune:
+    DeleteRegKey /ifempty HKCU "Software\Classes\fusion\shell\open\command"
+    DeleteRegKey /ifempty HKCU "Software\Classes\fusion\shell\open"
+    DeleteRegKey /ifempty HKCU "Software\Classes\fusion\shell"
+    DeleteRegKey /ifempty HKCU "Software\Classes\fusion"
+  fl_deep_link_done:
   Pop $0
 !macroend

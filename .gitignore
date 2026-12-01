@@ -5,6 +5,7 @@ out/
 .next/
 .tmp/
 release/
+/target/
 src-tauri/target/
 *.log
 *.tsbuildinfo
@@ -12,6 +13,8 @@ src-tauri/target/
 *.db-shm
 *.db-wal
 coverage/
+__pycache__/
+*.pyc
 .env
 .DS_Store
 outputs/
@@ -24,3 +27,12 @@ catalog.official.json
 catalog.unofficial.json
 .codex/
 fix_covers.cjs
+docs/marketing/
+
+# Local analysis, private Source inputs/keys, and unrelated desktop experiments.
+/.archify/
+/.hermes/
+/live-source/
+/docs/totk-codex/
+/tools/cloudflared/
+/tests/desktop/

@@ -1,0 +1,14 @@
+# Local game + mod (Fusion Source template)
+
+Copy this directory, including `.gitignore`, to a new project. It contains a recipe and original placeholder text, **no game, executable, third-party assets, ROM, BIOS, firmware or key**. It is not a playable Source as shipped.
+
+1. Set a unique Source ID, package ID, author, descriptions, and final HTTPS `base_url`. Keep the Source ID and signing key stable across updates.
+2. `private-base/` is your local reference install and is never a packed layer. Use `store: "manual"` for a folder chosen by the player. To add discovery, choose one `local_locator.store`: `steam`, `gog`, or `epic`; supply the matching storefront identifier as `app_id` and only public, relative `path_hints`. Validate each supported storefront/build separately; never publish absolute personal paths. Keep strict digest matching unless you have deliberately validated compatibility across variants.
+3. Change both `key_files[].path` and `launch.executable` to the correct relative path (the example assumes `game.exe`). For a recompilation, add a `runtime` layer only for a runtime you can redistribute; point the entrypoint and critical-file inventory at it. Require the player's game data as `user_provided` rather than packaging that data.
+4. Replace `mod-files/readme.txt` with files you have redistribution rights to. Adjust `mount_path` for the actual mod loader, declare executable files in `critical_files`, and list game-written paths in `persistence.data_paths` or `writable_copy_paths` as appropriate. Keep BIOS, firmware and keys `user_provided` only. Drop `local-data` if the actual package needs no extra local file.
+5. For a private smoke test, put a first-party executable in `private-base/game.exe` and create your own `private-input/settings.txt`. Use `--local-base "base-game=./private-base" --user-file "local-data=./private-input/settings.txt" --raw-path "local-data=settings.txt"` with `fusion test`. The raw path is relative to the layer's mount; no hand-editing by players.
+6. Use the [author quickstart](../../../docs/authoring-quickstart.md) to sign and stage Pages. Upload only `site/` output, not the project tree. Check every staged file before publishing. Test actual launch and save behavior in Launcher: `fusion test` checks a clean install, not gameplay.
+
+## По-русски
+
+Это шаблон, а не сборка для конкретной игры. Подставьте свой идентификатор Source и конечный HTTPS-адрес. База берётся из локального каталога игрока; укажите `manual` или один из `steam`, `gog`, `epic` с соответствующим ID. Содержимое `private-base/` и `private-input/` не публикуйте. Оставляйте в `mod-files/` только то, на что у вас есть право распространения; дополнительные файлы игрока объявляйте через `user_provided`. Прогоните команды из [руководства](../../../docs/authoring-quickstart.md#русский) и проверьте запуск/сохранения на чистой библиотеке.

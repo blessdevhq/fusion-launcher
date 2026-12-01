@@ -6,8 +6,10 @@ const excludedDirs = new Set([
   '.git',
   '.next',
   '.npm-cache',
+  '.tmp',
   'node_modules',
   'out',
+  'target',
   'src-tauri/target'
 ]);
 

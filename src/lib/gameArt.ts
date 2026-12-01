@@ -1,5 +1,3 @@
-import type { CatalogGame } from '../types/repository.ts';
-
 const PALETTES = [
   ['#0A0A0B', '#2f6f45', '#5CE68C'],
   ['#111315', '#2f6b62', '#3BD6C6'],
@@ -16,11 +14,11 @@ export interface GeneratedGameArt {
   initials: string;
 }
 
-export function createGameArt(game: Pick<CatalogGame, 'id' | 'title' | 'platform'>): GeneratedGameArt {
+export function createGameArt(game: { id: string; title: string; platform: string }): GeneratedGameArt {
   const seed = hashString(`${game.id}:${game.platform}:${game.title}`);
   const palette = PALETTES[seed % PALETTES.length];
   const angle = 120 + (seed % 80);
-  const offset = 18 + (seed % 46);
+  const focalX = 60 + (seed % 24);
   const initials = game.title
     .split(/\s+/)
     .filter(Boolean)
@@ -35,9 +33,9 @@ export function createGameArt(game: Pick<CatalogGame, 'id' | 'title' | 'platform
   ].join(', ');
 
   const heroPattern = [
-    `linear-gradient(96deg, #0A0A0B 0%, ${palette[0]} 39%, transparent 66%)`,
-    `linear-gradient(24deg, transparent 30%, ${palette[1]}66 58%, ${palette[2]}33 86%)`,
-    `linear-gradient(180deg, #141416 0%, #0A0A0B 100%)`
+    `radial-gradient(ellipse 48% 94% at ${focalX}% 44%, ${palette[1]}b8 0%, ${palette[1]}54 34%, transparent 76%)`,
+    `linear-gradient(${angle - 28}deg, transparent 34%, ${palette[2]}40 62%, transparent 88%)`,
+    `linear-gradient(100deg, #0A0A0B 0%, ${palette[0]} 38%, ${palette[1]} 100%)`
   ].join(', ');
 
   return {
@@ -52,19 +50,8 @@ export function createGameArt(game: Pick<CatalogGame, 'id' | 'title' | 'platform
   };
 }
 
-export function selectGameArtImageUrl(
-  game: Pick<CatalogGame, 'artwork' | 'coverImageUrl'>,
-  mode: 'poster' | 'hero'
-): string | null {
-  const cover = firstUsableImageUrl(game.artwork?.cover, game.coverImageUrl);
-  if (mode === 'hero') {
-    return firstUsableImageUrl(game.artwork?.hero, cover);
-  }
-  return firstUsableImageUrl(cover, game.artwork?.hero);
-}
-
-function firstUsableImageUrl(...urls: Array<string | null | undefined>) {
-  return urls.find((url) => url && !url.includes('...')) ?? null;
+export function selectGameArtImageUrl(coverImageUrl?: string | null): string | null {
+  return coverImageUrl && !coverImageUrl.includes('...') ? coverImageUrl : null;
 }
 
 export function hashString(input: string): number {

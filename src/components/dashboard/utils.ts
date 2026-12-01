@@ -1,8 +1,8 @@
-import { mergeRailItems, type HomeRail } from '@/components/shell/CockpitPanels';
+import type { HomeRail } from '@/components/shell/CockpitPanels';
 import { updateErrorText, type UiText } from '@/lib/i18n';
-import { filterLibraryItems, type GameLibraryItem, type LibraryFilter } from '@/lib/libraryStatus';
-import type { TorrentDownloadRecord, UpdateCheckError } from '@/types/repository';
-import { ACTIVE_DOWNLOAD_STATUSES } from './constants';
+import { selectHomeShowcase, type UnifiedLibraryItem } from '@/lib/unifiedLibrary';
+import type { UpdateCheckError } from '@/types/app';
+import type { FusionOperationProgress } from '@/types/fusionSource';
 import type { UpdatePanelState } from './types';
 
 export function updateNotificationText(state: UpdatePanelState, t: UiText, locale: string) {
@@ -15,42 +15,39 @@ export function updateNotificationText(state: UpdatePanelState, t: UiText, local
 }
 
 export function composeHomeRails(
-  items: GameLibraryItem[],
+  items: UnifiedLibraryItem[],
   t: UiText
-): { heroItem: GameLibraryItem | null; rails: HomeRail[] } {
-  const ready = items.filter((item) => item.readyToPlay);
-  const downloading = items.filter((item) => item.isDownloading || item.isPaused || item.hasError);
-  const needsSetup = items.filter((item) => item.missingRequirements.length > 0);
-  const heroItem = ready[0] ?? downloading[0] ?? items[0] ?? null;
+): { heroItem: UnifiedLibraryItem | null; rails: HomeRail[] } {
+  const showcase = selectHomeShowcase(items, 12);
 
   const rails: HomeRail[] = [
     {
-      title: t.dashboard.rails.continuePlaying,
-      testId: 'home-rail-ready',
-      zone: 'ready',
-      items: mergeRailItems(ready, [], 12)
+      title: t.dashboard.rails.exploreLibrary,
+      testId: 'home-rail-library',
+      zone: 'library',
+      items: showcase.explore
     },
     {
       title: t.dashboard.rails.downloads,
       testId: 'home-rail-downloads',
       zone: 'downloads',
-      items: mergeRailItems(downloading, [], 12)
+      items: showcase.downloads
     },
     {
       title: t.dashboard.rails.needsSetup,
       testId: 'home-rail-setup',
       zone: 'setup',
-      items: mergeRailItems(needsSetup, [], 12)
+      items: showcase.needsSetup
     },
     {
       title: t.dashboard.rails.recentlyAdded,
       testId: 'home-rail-recent',
       zone: 'recent',
-      items: mergeRailItems(items, [], 12)
+      items: showcase.recent
     }
   ];
 
-  return { heroItem, rails };
+  return { heroItem: showcase.heroItem, rails };
 }
 
 export function displayActivityTitle(title: string, t: UiText) {
@@ -63,8 +60,8 @@ export function normalizeUpdateCheckError(error: unknown): UpdateCheckError {
   if (typeof error === 'object' && error !== null && 'kind' in error) {
     const kind = String((error as { kind?: unknown }).kind);
     if (kind === 'endpointUnreachable' || kind === 'parseError' || kind === 'signatureInvalid') {
-      const message = 'message' in error ? String((error as { message?: unknown }).message ?? '') : undefined;
-      return { kind, message };
+      const message = 'message' in error ? String((error as { message?: unknown }).message ?? '') : '';
+      return kind === 'parseError' ? { kind, message } : { kind };
     }
   }
 
@@ -93,22 +90,12 @@ export function formatBytes(bytes: number) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function formatSpeed(bytesPerSecond: number) {
-  if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return '0.00 MB/s';
-  return `${(bytesPerSecond / 1024 / 1024).toFixed(2)} MB/s`;
-}
-
-export function filterCountLabel(filter: LibraryFilter, totalCount: number, allItems: GameLibraryItem[]) {
-  if (filter === 'all') return totalCount;
-  return filterLibraryItems(allItems, filter).length;
-}
-
-export function summarizeDownloads(downloads: TorrentDownloadRecord[]) {
-  return downloads.reduce((summary, download) => {
-    if (ACTIVE_DOWNLOAD_STATUSES.includes(download.status)) summary.active += 1;
-    if (download.status === 'paused' || download.status === 'interrupted') summary.paused += 1;
-    if (download.status === 'error') summary.errors += 1;
-    summary.downloadedBytes += download.downloadedBytes;
+export function summarizeOperations(operations: Record<string, FusionOperationProgress>) {
+  return Object.values(operations).reduce((summary, op) => {
+    if (op.status === 'running' || op.status === 'queued') summary.active += 1;
+    else if (op.status === 'cancelled') summary.paused += 1;
+    else if (op.status === 'failed') summary.errors += 1;
+    summary.downloadedBytes += op.transfer?.downloadedBytes ?? 0;
     return summary;
   }, {
     active: 0,
@@ -116,16 +103,6 @@ export function summarizeDownloads(downloads: TorrentDownloadRecord[]) {
     errors: 0,
     downloadedBytes: 0
   });
-}
-
-export function downloadStatusHint(download: TorrentDownloadRecord, t: UiText) {
-  if (download.status === 'interrupted') return t.dashboard.downloads.statusHints.interrupted;
-  if (download.status === 'paused') return t.dashboard.downloads.statusHints.paused;
-  if (download.status === 'resolving') return t.dashboard.downloads.statusHints.resolving;
-  if (download.status === 'cancelling') return t.dashboard.downloads.statusHints.cancelling;
-  if (download.status === 'cancelled') return t.dashboard.downloads.statusHints.cancelled;
-  if (download.status === 'error' && !download.errorMessage) return t.dashboard.downloads.statusHints.error;
-  return null;
 }
 
 export function safeDecodeURIComponent(value: string) {

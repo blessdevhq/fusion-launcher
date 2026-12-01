@@ -1,17 +1,14 @@
 import { Settings } from 'lucide-react';
 import { useI18n } from '@/components/I18nProvider';
 import { LOCALES, type Locale } from '@/lib/i18n';
-import { EMULATOR_MANAGER_PLATFORMS } from '@/types/platform';
-import type { HealthReport } from '@/types/repository';
-import { SummaryCard } from './shared';
+import type { HealthReport } from '@/types/app';
 import type { SettingsSection, UpdatePanelPhase } from './types';
 import { updatePhaseLabel } from './utils';
 
 export function GeneralSection({
-  configuredCount,
-  readyCount,
-  repositoriesCount,
-  activeDownloadsCount,
+  sourcesCount,
+  catalogCount,
+  activeOperationsCount,
   updatePhase,
   healthReport,
   hasUnsavedChanges,
@@ -20,10 +17,9 @@ export function GeneralSection({
   onLanguageChange,
   onOpenSection
 }: {
-  configuredCount: number;
-  readyCount: number;
-  repositoriesCount: number;
-  activeDownloadsCount: number;
+  sourcesCount: number;
+  catalogCount: number;
+  activeOperationsCount: number;
   updatePhase: UpdatePanelPhase;
   healthReport: HealthReport | null;
   hasUnsavedChanges: boolean;
@@ -33,35 +29,30 @@ export function GeneralSection({
   onOpenSection: (section: SettingsSection) => void;
 }) {
   const { t } = useI18n();
-  const healthReady = healthReport
-    ? [
-        ...healthReport.emulators,
-        ...healthReport.platformSetup,
-        ...healthReport.systemFiles,
-        ...healthReport.gameFiles,
-        ...healthReport.repositories,
-        healthReport.downloader
-      ].filter((item) => item.status === 'ready').length
-    : 0;
-  const healthTotal = healthReport
-    ? healthReport.emulators.length
-      + healthReport.platformSetup.length
-      + healthReport.systemFiles.length
-      + healthReport.gameFiles.length
-      + healthReport.repositories.length
-      + 1
-    : 0;
+  const healthItems = healthReport
+    ? [...healthReport.sources, ...healthReport.installations, ...healthReport.storage]
+    : [];
+  const healthReady = healthItems.filter((item) => item.status === 'ready').length;
+  const healthTotal = healthItems.length;
+
+  const overview = [
+    { label: t.settings.general.sources, value: String(sourcesCount) },
+    { label: t.settings.general.packages, value: String(catalogCount) },
+    { label: t.settings.general.downloads, value: String(activeOperationsCount) },
+    { label: t.settings.general.health, value: healthTotal > 0 ? `${healthReady}/${healthTotal}` : t.common.notRun },
+    { label: t.settings.general.update, value: updatePhaseLabel(updatePhase, t) }
+  ];
 
   return (
     <section className="grid gap-4">
-      <div className="grid gap-3 sm:grid-cols-3">
-        <SummaryCard label={t.settings.general.configured} value={`${configuredCount}/${EMULATOR_MANAGER_PLATFORMS.length}`} />
-        <SummaryCard label={t.settings.general.sources} value={String(repositoriesCount)} />
-        <SummaryCard label={t.settings.general.downloads} value={String(activeDownloadsCount)} />
-        <SummaryCard label={t.settings.general.ready} value={`${readyCount}/${EMULATOR_MANAGER_PLATFORMS.length}`} />
-        <SummaryCard label={t.settings.general.health} value={healthTotal > 0 ? `${healthReady}/${healthTotal}` : t.common.notRun} />
-        <SummaryCard label={t.settings.general.update} value={updatePhaseLabel(updatePhase, t)} />
-      </div>
+      <dl className="grid gap-x-8 sm:grid-cols-2">
+        {overview.map((item) => (
+          <div key={item.label} className="flex min-h-12 items-center justify-between gap-4 border-b border-white/[0.09] py-3">
+            <dt className="text-xs font-semibold text-white/[0.42]">{item.label}</dt>
+            <dd className="text-right text-sm font-black text-white/[0.88]">{item.value}</dd>
+          </div>
+        ))}
+      </dl>
       <label className="rounded-sm border border-white/10 bg-black/[0.34] p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -91,9 +82,10 @@ export function GeneralSection({
               {t.settings.general.copy}
             </p>
             <div className="mt-5 flex flex-wrap gap-2">
-              <SectionJumpButton label={t.settings.sections.emulators} onClick={() => onOpenSection('emulators')} />
               <SectionJumpButton label={t.settings.sections.sources} onClick={() => onOpenSection('sources')} />
+              <SectionJumpButton label={t.settings.sections.storage} onClick={() => onOpenSection('storage')} />
               <SectionJumpButton label={t.settings.sections.diagnostics} onClick={() => onOpenSection('diagnostics')} />
+              <SectionJumpButton label={t.settings.sections.updates} onClick={() => onOpenSection('updates')} />
             </div>
           </div>
         </div>

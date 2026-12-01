@@ -1,0 +1,6 @@
+/private-base/
+/private-input/
+/.fusion-cache/
+/dist/
+/site/
+*.pem

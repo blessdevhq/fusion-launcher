@@ -1,0 +1,81 @@
+{
+  "source_info": {
+    "id": "fusion-ref-pc-port",
+    "name": "Fusion Reference: Fan PC Port / Recompilation",
+    "maintainer": "Fusion Community"
+  },
+  "base_url": "https://blessdevhq.github.io/fusion-ref-pc-port/",
+  "packages": [
+    {
+      "id": "classic64-recomp",
+      "title": "Classic64 Recompiled PC Port (Reference)",
+      "version": "1.0.0",
+      "platform": "pc",
+      "metadata": {
+        "category": "pc-port",
+        "summary": "Reference fan PC port / static recompilation Source shipping only open runtime & co-op/HD addon layers while requiring a user-provided legal ROM dump.",
+        "homepage_url": "https://github.com/blessdevhq/fusion-launcher",
+        "license": "GPL-3.0-or-later",
+        "tags": ["recompilation", "pc-port", "coop", "widescreen"]
+      },
+      "capabilities": {
+        "required": [
+          "core.layers.v1",
+          "vfs.hardlink.v1",
+          "core.config_templates.v1",
+          "persistence.saves.v1"
+        ],
+        "optional": []
+      },
+      "layers": [
+        {
+          "id": "recomp-runtime",
+          "title": "Recompiled PC Runtime",
+          "kind": "runtime",
+          "local_path": "./layers/recomp-runtime",
+          "archive": "zip",
+          "auto_main_executable": true,
+          "mount_path": ""
+        },
+        {
+          "id": "user-owned-rom",
+          "title": "User-Provided Game Data (.z64)",
+          "kind": "base",
+          "content": "generic",
+          "mount_path": "rom",
+          "user_provided": {
+            "instructions": "Select your own legally dumped game ROM (.z64). This Source never distributes copyrighted ROMs or game assets.",
+            "archive": "raw"
+          }
+        },
+        {
+          "id": "hd-coop-pack",
+          "title": "HD Textures & Co-op Layer",
+          "kind": "addon",
+          "optional": true,
+          "default_enabled": true,
+          "depends_on": ["recomp-runtime", "user-owned-rom"],
+          "local_path": "./layers/hd-coop-pack",
+          "archive": "zip",
+          "mount_path": "mods/hd-coop"
+        }
+      ],
+      "runtime": {
+        "layer_id": "recomp-runtime",
+        "executable": "classic64-recomp.exe",
+        "args": ["--config", "recomp.toml"]
+      },
+      "config_templates": [
+        {
+          "id": "recomp-toml",
+          "path": "recomp.toml",
+          "format": "toml",
+          "template": "[video]\nwidth = {{DISPLAY_WIDTH}}\nheight = {{DISPLAY_HEIGHT}}\nrefresh_rate = {{REFRESH_RATE}}\n\n[addons]\nhd_coop = {{ADDON_ENABLED:hd-coop-pack}}\n"
+        }
+      ],
+      "persistence": {
+        "data_paths": ["workspace/saves"]
+      }
+    }
+  ]
+}

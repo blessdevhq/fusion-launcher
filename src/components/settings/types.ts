@@ -1,4 +1,4 @@
-import type { UpdateCheckError, UpdateCheckReport } from '@/types/repository';
+import type { UpdateCheckError, UpdateCheckReport } from '@/types/app';
 
 export type BusyAction = string | null;
 export type UpdatePanelPhase = 'idle' | 'checking' | 'up-to-date' | 'available' | 'installing' | 'error';
@@ -10,4 +10,4 @@ export interface UpdatePanelState {
 }
 
 export type BusyState = string | null;
-export type SettingsSection = 'general' | 'emulators' | 'metadata' | 'sources' | 'storage' | 'diagnostics' | 'updates';
+export type SettingsSection = 'general' | 'sources' | 'storage' | 'diagnostics' | 'updates';

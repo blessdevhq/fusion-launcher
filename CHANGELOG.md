@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.5.0-beta.2
+
+- Windows preview of the layered Fusion Source v1.0 workflow: Sources, isolated saves, BLAKE3 executable trust and version rollback.
+- Fusion Studio and the CLI share the authoring core. Stage a signed `site/` and upload it to your own hosting; direct Pages deployment from Studio is disabled.
+- This beta is a manual download, not an update on the stable channel. Use a disposable Windows profile; upgrading an existing library from v0.4.0 is not yet validated.
+- Fusion does not supply commercial games, ROMs, BIOS, firmware or keys. The reference Sources are development fixtures, not playable releases.
+
 ## v0.4.0
 
 Storage, sources, and artwork quality-of-life from tester feedback.
@@ -19,7 +26,10 @@ Storage, sources, and artwork quality-of-life from tester feedback.
 
 ### Fixed
 
+- Packaged smoke now verifies that the default SteamGridDB key resolves as built-in and that the bundled torrent sidecar can start far enough to print `--help`.
+- Automatic cover-art backfill retries recoverable SteamGridDB no-key/failed scrape states while leaving confirmed no-artwork results skipped.
 - Torrent sidecar failures now surface the real **stderr** cause (e.g. a missing runtime) instead of a bare "exited unexpectedly (code 1)".
+- Diagnostics now call out the Microsoft Visual C++ Redistributable when the libtorrent sidecar fails during Python import/DLL loading.
 
 ### Notes
 

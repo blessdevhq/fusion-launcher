@@ -1,19 +1,20 @@
 'use client';
 
-import { Database, Download, Home, Library, Settings, type LucideIcon } from 'lucide-react';
+import { Database, Download, Hammer, Home, Library, Settings, type LucideIcon } from 'lucide-react';
 import { useI18n } from '../I18nProvider';
 import type { LauncherView } from '../../stores/launcherStore.ts';
 
 const NAV_ITEMS: Array<{ id: LauncherView; icon: LucideIcon }> = [
   { id: 'home', icon: Home },
   { id: 'library', icon: Library },
-  { id: 'downloads', icon: Download }
+  { id: 'downloads', icon: Download },
+  { id: 'studio', icon: Hammer }
 ];
 
 interface SidebarProps {
   activeView: LauncherView;
-  repositoriesCount: number;
-  activeDownloadsCount: number;
+  sourcesCount: number;
+  activeOperationsCount: number;
   onNavigate: (view: LauncherView) => void;
   onOpenSettings: () => void;
   onFocus: (focusId: string) => void;
@@ -21,8 +22,8 @@ interface SidebarProps {
 
 export function Sidebar({
   activeView,
-  repositoriesCount,
-  activeDownloadsCount,
+  sourcesCount,
+  activeOperationsCount,
   onNavigate,
   onOpenSettings,
   onFocus
@@ -40,7 +41,7 @@ export function Sidebar({
       <nav className="rh-nav-list">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
-          const count = item.id === 'downloads' ? activeDownloadsCount : 0;
+          const count = item.id === 'downloads' ? activeOperationsCount : 0;
           const focusId = `nav:${item.id}`;
 
           return (
@@ -79,14 +80,14 @@ export function Sidebar({
               <Database className="h-3.5 w-3.5" />
               {t.shell.stats.sources}
             </span>
-            <span className="font-black text-white/84">{repositoriesCount}</span>
+            <span className="font-black text-white/84">{sourcesCount}</span>
           </div>
           <div className="flex items-center justify-between gap-3 text-xs">
             <span className="inline-flex items-center gap-2 font-semibold text-white/48">
               <Download className="h-3.5 w-3.5" />
               {t.shell.stats.activeDownloads}
             </span>
-            <span className="font-black text-white/84">{activeDownloadsCount}</span>
+            <span className="font-black text-white/84">{activeOperationsCount}</span>
           </div>
         </div>
       </div>
